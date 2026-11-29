@@ -158,6 +158,16 @@ function Test-EvaluationHeaderContains {
     return $false
 }
 
+function Get-EvaluationHeaderCurrencyUnit {
+    param([AllowNull()][string]$Header)
+    if ([string]::IsNullOrWhiteSpace($Header)) { return '' }
+    if ($Header -match '[（(]\s*元\s*[)）]') { return 'yuan' }
+    if ($Header -match '[（(]\s*分\s*[)）]') { return 'cent' }
+    if ($Header -match '元\s*$') { return 'yuan' }
+    if ($Header -match '分\s*$') { return 'cent' }
+    return ''
+}
+
 function Get-EntityContext {
     param([string]$Text, $Entity, [int]$MaxContextChars = 180)
     $terms = @([string]$Entity.name)
@@ -566,7 +576,7 @@ function Find-EvaluationTargetTable {
 }
 
 function Find-EvaluationColumnIndex {
-    param([object[]]$Header, [string]$ColumnName)
+    param([object[]]$Header, [string]$ColumnName, [AllowNull()][string]$CurrencyUnit)
     $colKey = ConvertTo-EvaluationMatchKey -Text $ColumnName
     if ($colKey.Length -eq 0) { return -1 }
     $exact = @(); $substring = @()
@@ -577,7 +587,7 @@ function Find-EvaluationColumnIndex {
         elseif ($hKey.IndexOf($colKey, [System.StringComparison]::Ordinal) -ge 0) { $substring += $i }
     }
     if ($exact.Count -eq 1) { return $exact[0] }
-    if ($exact.Count -gt 1) { return -2 }
+    if ($exact.Count -gt 1) { return (Resolve-EvaluationCurrencyAmbiguity -Header $Header -Candidates $exact -CurrencyUnit $CurrencyUnit) }
     if ($substring.Count -eq 1) { return $substring[0] }
     if ($substring.Count -gt 1) {
         $best = @(); $minExtra = -1
@@ -588,9 +598,22 @@ function Find-EvaluationColumnIndex {
             elseif ($extra -eq $minExtra) { $best += $i }
         }
         if ($best.Count -eq 1) { return $best[0] }
-        return -2
+        return (Resolve-EvaluationCurrencyAmbiguity -Header $Header -Candidates $best -CurrencyUnit $CurrencyUnit)
     }
     return -1
+}
+
+function Resolve-EvaluationCurrencyAmbiguity {
+    param([object[]]$Header, [object[]]$Candidates, [AllowNull()][string]$CurrencyUnit)
+    if ([string]::IsNullOrWhiteSpace($CurrencyUnit)) { return -2 }
+    $unit = $CurrencyUnit.ToLowerInvariant()
+    if ($unit -notin @('yuan', 'cent')) { return -2 }
+    $matches = @()
+    foreach ($i in @($Candidates)) {
+        if ((Get-EvaluationHeaderCurrencyUnit -Header ([string]$Header[$i])) -eq $unit) { $matches += $i }
+    }
+    if ($matches.Count -eq 1) { return $matches[0] }
+    return -2
 }
 
 function Test-EvaluationRowKeyMatch {
@@ -665,9 +688,17 @@ function Invoke-TabularRowsAssertion {
     $colIndex = @{}
     foreach ($col in $columns) {
         $colName = [string]$col.name
-        $idx = Find-EvaluationColumnIndex -Header @($table.header) -ColumnName $colName
+        $valueType = if ($null -ne (Get-EvaluationProperty -Object $col -Name 'valueType')) { [string](Get-EvaluationProperty -Object $col -Name 'valueType') } else { 'string' }
+        $currencyUnit = ''
+        if ($valueType -eq 'currency') {
+            $currencyUnit = if ($null -ne (Get-EvaluationProperty -Object $col -Name 'currencyUnit')) { [string](Get-EvaluationProperty -Object $col -Name 'currencyUnit') } else { 'yuan' }
+        }
+        $idx = Find-EvaluationColumnIndex -Header @($table.header) -ColumnName $colName -CurrencyUnit $currencyUnit
         if ($idx -eq -2) {
             $candidates = @(Get-EvaluationAmbiguousCandidates -Header @($table.header) -ColumnName $colName)
+            if ($valueType -eq 'currency' -and $currencyUnit -ne '') {
+                return New-AssertionResult -Assertion $Assertion -Status 'FAILED' -Actual $null -Expected $expectedRows -FailureReason ("货币列歧义：$colName 可匹配多个列（" + ($candidates -join '、') + "），且无法按 currencyUnit=$currencyUnit 唯一确定目标列（表头未明确标注单位或单位标注冲突）。")
+            }
             return New-AssertionResult -Assertion $Assertion -Status 'FAILED' -Actual $null -Expected $expectedRows -FailureReason ("表头列歧义：$colName 可匹配多个列（" + ($candidates -join '、') + '）。')
         }
         if ($idx -lt 0) {
