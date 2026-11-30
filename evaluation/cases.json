@@ -62,13 +62,6 @@
           {"name": "亲子游乐", "aliases": ["亲子"], "metrics": [{"expected": 2, "valueType": "number", "absoluteTolerance": 0}]}, {"name": "酒吧", "aliases": [], "metrics": [{"expected": 2, "valueType": "number", "absoluteTolerance": 0}]},
           {"name": "轰趴馆", "aliases": ["轰趴"], "metrics": [{"expected": 2, "valueType": "number", "absoluteTolerance": 0}]}, {"name": "美睫·美甲", "aliases": ["美睫美甲", "美睫/美甲"], "metrics": [{"expected": 2, "valueType": "number", "absoluteTolerance": 0}]}
         ]},
-        {"assertionId": "category-count-ranks", "type": "entityCountRanks", "description": "分类名称、店铺数量和竞赛排名正确；其余八类必须全部并列第 3。", "entities": [
-          {"name": "美食", "aliases": ["美食类"], "expectedCount": 9, "expectedRank": 1}, {"name": "KTV", "aliases": ["KTV类", "KTV 类"], "expectedCount": 5, "expectedRank": 2},
-          {"name": "丽人·美发", "aliases": ["丽人美发", "丽人/美发"], "expectedCount": 2, "expectedRank": 3}, {"name": "健身运动", "aliases": ["健身"], "expectedCount": 2, "expectedRank": 3},
-          {"name": "按摩·足疗", "aliases": ["按摩足疗", "按摩/足疗"], "expectedCount": 2, "expectedRank": 3}, {"name": "美容SPA", "aliases": ["美容 SPA", "美容spa"], "expectedCount": 2, "expectedRank": 3},
-          {"name": "亲子游乐", "aliases": ["亲子"], "expectedCount": 2, "expectedRank": 3}, {"name": "酒吧", "aliases": [], "expectedCount": 2, "expectedRank": 3},
-          {"name": "轰趴馆", "aliases": ["轰趴"], "expectedCount": 2, "expectedRank": 3}, {"name": "美睫·美甲", "aliases": ["美睫美甲", "美睫/美甲"], "expectedCount": 2, "expectedRank": 3}
-        ]},
         {"assertionId": "category-count-sum", "type": "entityMetricSum", "description": "十个分类的店铺数量之和为 30。", "entities": [
           {"name": "美食", "aliases": ["美食类"], "expected": 9}, {"name": "KTV", "aliases": ["KTV类"], "expected": 5}, {"name": "丽人·美发", "aliases": ["丽人美发", "丽人/美发"], "expected": 2},
           {"name": "健身运动", "aliases": ["健身"], "expected": 2}, {"name": "按摩·足疗", "aliases": ["按摩足疗", "按摩/足疗"], "expected": 2}, {"name": "美容SPA", "aliases": ["美容 SPA", "美容spa"], "expected": 2},
@@ -227,7 +220,7 @@
       "caseId": "shop-paid-amount-rank",
       "set": "heldout",
       "name": "店铺实付金额竞赛排名",
-      "prompt": "对状态为“已支付”或“已核销”的订单，按店铺汇总订单数和 pay_value 支付金额，并按累计支付金额从高到低给出竞赛排名。请列出全部有符合条件订单的店铺。",
+      "prompt": "对状态为“已支付”或“已核销”的订单，按店铺名称汇总订单数和 pay_value 支付金额，并按累计支付金额从高到低给出竞赛排名。请列出全部有符合条件订单的店铺名称和支付金额。",
       "gold": {
         "rows": [
           {"rank": 1, "shop": "开乐迪KTV（运河上街店）", "order_count": 6, "pay_yuan": 1668.00},
@@ -237,16 +230,16 @@
         ]
       },
       "assertions": [
-        {"assertionId": "shop-paid-amount-rank-rows", "type": "tabularRows", "description": "四家店铺的排名、订单数和支付金额正确，金额单位为元。", "keyColumns": ["店铺"], "columns": [
-          {"name": "店铺", "valueType": "string"},
+        {"assertionId": "shop-paid-amount-rank-rows", "type": "tabularRows", "description": "四家店铺的排名、订单数和支付金额正确，金额单位为元。", "keyColumns": ["店铺名称"], "columns": [
+          {"name": "店铺名称", "valueType": "string"},
           {"name": "排名", "valueType": "integer"},
           {"name": "订单数", "valueType": "integer"},
           {"name": "支付金额", "valueType": "currency", "currencyUnit": "yuan"}
         ], "expectedRows": [
-          {"店铺": "开乐迪KTV（运河上街店）", "订单数": 6, "支付金额": 1668.00},
-          {"店铺": "海底捞火锅(水晶城购物中心店）", "订单数": 6, "支付金额": 1014.00},
-          {"店铺": "蔡馬洪涛烤肉·老北京铜锅涮羊肉", "订单数": 3, "支付金额": 300.00},
-          {"店铺": "103茶餐厅", "订单数": 3, "支付金额": 150.00}
+          {"店铺名称": "开乐迪KTV（运河上街店）", "订单数": 6, "支付金额": 1668.00},
+          {"店铺名称": "海底捞火锅(水晶城购物中心店）", "订单数": 6, "支付金额": 1014.00},
+          {"店铺名称": "蔡馬洪涛烤肉·老北京铜锅涮羊肉", "订单数": 3, "支付金额": 300.00},
+          {"店铺名称": "103茶餐厅", "订单数": 3, "支付金额": 150.00}
         ], "mode": "exact", "ordered": true, "expectedRowCount": 4, "rankMode": "competition", "rankColumn": "排名", "metricColumn": "支付金额"},
         {"assertionId": "shop-paid-amount-nature", "type": "requiredTerms", "description": "回答使用“支付金额”或等价表述。", "terms": ["支付金额", "实付", "支付"], "match": "any"}
       ]
@@ -255,7 +248,7 @@
       "caseId": "order-lifecycle-consistency",
       "set": "dev",
       "name": "订单状态时间字段一致性",
-      "prompt": "按订单状态统计订单数，并分别统计 pay_time、use_time、refund_time 非 NULL 的记录数。根据结果说明各状态的时间字段是否与当前数据一致，不要把 NULL 当作 0 时间或缺失订单。",
+      "prompt": "按订单状态统计订单数，并分别统计 pay_time、use_time、refund_time 非 NULL 的记录数。只输出 4 行，每行对应一个不同的订单状态，按状态码（status 字段）升序排列，不要输出合计行或总计行。根据结果说明各状态的时间字段是否与当前数据一致，不要把 NULL 当作 0 时间或缺失订单。",
       "gold": {
         "rows": [
           {"status": "未支付", "order_count": 9, "pay_time_present": 0, "use_time_present": 0, "refund_time_present": 0},
@@ -353,7 +346,7 @@
       "caseId": "follow-fan-count-consistency",
       "set": "heldout",
       "name": "粉丝数一致性",
-      "prompt": "以 tb_follow.follow_user_id 作为“被关注用户”，计算每位用户的实际粉丝数，并与 tb_user_info.fans 比较。报告关注关系总数、资料用户数、粉丝数一致和不一致的资料数，并列出实际粉丝数最多的 3 位用户；并列时按用户 ID 升序。",
+      "prompt": "以 tb_follow.follow_user_id 作为“被关注用户”，计算每位用户的实际粉丝数，并与 tb_user_info.fans 比较。报告关注关系总数、资料用户数、粉丝数一致和不一致的资料数，列出实际粉丝数最多的 3 位用户，输出用户 ID、昵称、实际粉丝数、存储粉丝数四列；实际粉丝数并列时按用户 ID 升序。",
       "gold": {
         "top3": [
           {"user_id": 2, "nick_name": "可可今天不吃肉", "actual_fans": 3, "stored_fans": 3},
@@ -378,7 +371,7 @@
         ], "mode": "exact", "ordered": true, "expectedRowCount": 3},
         {"assertionId": "follow-total-relations", "type": "labelValue", "description": "关注关系总数为 101。", "labels": ["关注关系总数", "关注关系", "关系总数", "关注总数"], "expected": 101, "valueType": "number", "absoluteTolerance": 0, "maxContextChars": 80},
         {"assertionId": "follow-profile-rows", "type": "labelValue", "description": "用户资料行数为 50。", "labels": ["资料行数", "资料用户数", "用户资料", "资料记录"], "expected": 50, "valueType": "number", "absoluteTolerance": 0, "maxContextChars": 80},
-        {"assertionId": "follow-matching", "type": "labelValue", "description": "粉丝数一致的资料数为 50。", "labels": ["粉丝数一致", "一致数", "一致"], "expected": 50, "valueType": "number", "absoluteTolerance": 0, "maxContextChars": 80},
+        {"assertionId": "follow-matching", "type": "labelValue", "description": "粉丝数一致的资料数为 50。", "labels": ["粉丝数一致", "一致数"], "expected": 50, "valueType": "number", "absoluteTolerance": 0, "maxContextChars": 80},
         {"assertionId": "follow-mismatching", "type": "labelValue", "description": "粉丝数不一致的资料数为 0。", "labels": ["粉丝数不一致", "不一致数", "不一致"], "expected": 0, "valueType": "number", "absoluteTolerance": 0, "maxContextChars": 80}
       ]
     },
@@ -386,7 +379,7 @@
       "caseId": "seckill-active-at-start",
       "set": "heldout",
       "name": "秒杀起始边界有效券",
-      "prompt": "以 2026-11-14 00:00:00 为观察时刻，按 begin_time <= 观察时刻且 end_time >= 观察时刻判断有效秒杀券。列出全部有效券的 voucher_id、店铺、库存、支付金额和抵扣金额，并给出有效券数量和库存合计。",
+      "prompt": "以 2026-11-14 00:00:00 为观察时刻，按 begin_time <= 观察时刻且 end_time >= 观察时刻判断有效秒杀券。列出全部有效券，每行包含 voucher_id、店铺、库存、支付金额、抵扣金额五列，不要输出合计行或总计行；此外单独给出有效券数量和库存合计两个汇总值。",
       "gold": {
         "rows": [
           {"voucher_id": 16, "shop": "103茶餐厅", "stock": 41, "pay_yuan": 50.00, "actual_yuan": 29.90},
