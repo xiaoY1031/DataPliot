@@ -64,6 +64,22 @@ function Send-DataPilotEvaluationRequest {
     finally { $stopwatch.Stop() }
 }
 
+function Get-DataPilotToolTrace {
+    param([AllowNull()][string]$TaskId)
+    if ([string]::IsNullOrWhiteSpace($TaskId)) { return $null }
+    try {
+        $response = Invoke-WebRequest -UseBasicParsing -Method Get -Uri "$BaseUri/api/trace/$TaskId" -TimeoutSec 15
+        $json = [System.Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray())
+        $trace = $json | ConvertFrom-Json
+        return [PSCustomObject]@{ present = $true; statusCode = [int]$response.StatusCode; trace = $trace }
+    }
+    catch {
+        $statusCode = $null
+        if ($_.Exception.Response -and $_.Exception.Response.StatusCode) { $statusCode = [int]$_.Exception.Response.StatusCode }
+        return [PSCustomObject]@{ present = $false; statusCode = $statusCode; trace = $null; reason = 'NO_TRACE' }
+    }
+}
+
 function Write-EvaluationResult {
     param([Parameter(Mandatory = $true)]$RunResult, [Parameter(Mandatory = $true)][string]$Path)
     if (Test-Path -LiteralPath $Path) { throw "为避免覆盖历史评测结果，输出文件已存在：$Path" }
@@ -128,13 +144,14 @@ try {
         Write-Host ("========== {0} ==========" -f $case.name) -ForegroundColor Cyan
         Write-Host $case.prompt
         $response = Send-DataPilotEvaluationRequest -Message ([string]$case.prompt)
+        $toolTrace = if ($response.Success) { Get-DataPilotToolTrace -TaskId $response.TaskId } else { $null }
         $assertions = if ($response.Success) { @(Invoke-DataPilotAssertions -Answer $response.Answer -Assertions @($case.assertions)) } else { @() }
         $caseStatus = Get-DataPilotCaseStatus -HttpSuccess $response.Success -AssertionResults $assertions
         $caseResults += [PSCustomObject]@{
             caseId=[string]$case.caseId; name=[string]$case.name; prompt=[string]$case.prompt; gold=$case.gold;
             finalAnswer=$response.Answer;
             http=[PSCustomObject]@{success=$response.Success;statusCode=$response.StatusCode;elapsedMs=$response.ElapsedMs;taskId=$response.TaskId;turnId=$response.TurnId;error=$response.Error};
-            assertions=$assertions; status=$caseStatus
+            assertions=$assertions; status=$caseStatus; toolTrace=$toolTrace
         }
         $color = if ($caseStatus -eq 'PASSED') { 'Green' } elseif ($caseStatus -eq 'NEEDS_MANUAL_REVIEW') { 'Yellow' } else { 'Red' }
         Write-Host ("{0}  http={1} elapsedMs={2}" -f $caseStatus, $response.StatusCode, $response.ElapsedMs) -ForegroundColor $color

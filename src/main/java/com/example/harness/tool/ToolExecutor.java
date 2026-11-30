@@ -3,8 +3,10 @@ package com.example.harness.tool;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.harness.trace.ToolTraceRecorder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -18,10 +20,17 @@ public class ToolExecutor {
 
     private final ToolRegistry toolRegistry;
     private final ObjectMapper objectMapper;
+    private final ToolTraceRecorder traceRecorder;
 
     public ToolExecutor(ToolRegistry toolRegistry, ObjectMapper objectMapper) {
+        this(toolRegistry, objectMapper, null);
+    }
+
+    @Autowired
+    public ToolExecutor(ToolRegistry toolRegistry, ObjectMapper objectMapper, ToolTraceRecorder traceRecorder) {
         this.toolRegistry = toolRegistry;
         this.objectMapper = objectMapper;
+        this.traceRecorder = traceRecorder;
     }
 
     /** 兼容现有无参数工具调用方的执行入口。 */
@@ -31,7 +40,7 @@ public class ToolExecutor {
 
     /** 解析模型返回的原始参数，并将格式错误转换为工具结果，避免中断智能体循环。 */
     public ToolResult execute(String toolCallId, String toolName, String rawArguments) {
-        return executeLogged(toolCallId, toolName,
+        return executeLogged(toolCallId, toolName, rawArguments,
                 () -> executeRaw(toolCallId, toolName, rawArguments));
     }
 
@@ -54,7 +63,10 @@ public class ToolExecutor {
     public ToolResult execute(ToolInvocation invocation) {
         String callId = invocation == null ? null : invocation.toolCallId();
         String toolName = invocation == null ? null : invocation.name();
-        return executeLogged(callId, toolName, () -> executeInvocation(invocation));
+        String rawArguments = invocation == null || invocation.arguments() == null
+                ? "{}"
+                : serializeArguments(invocation.arguments());
+        return executeLogged(callId, toolName, rawArguments, () -> executeInvocation(invocation));
     }
 
     private ToolResult executeInvocation(ToolInvocation invocation) {
@@ -69,7 +81,11 @@ public class ToolExecutor {
         return execute(tool, invocation);
     }
 
-    private ToolResult executeLogged(String toolCallId, String toolName, Supplier<ToolResult> action) {
+    private ToolResult executeLogged(
+            String toolCallId,
+            String toolName,
+            String rawArguments,
+            Supplier<ToolResult> action) {
         long startedAt = System.nanoTime();
         log.info("工具开始执行 tool={} toolCallId={}", toolName, toolCallId);
         try {
@@ -86,13 +102,34 @@ public class ToolExecutor {
                 log.warn("工具执行失败 tool={} toolCallId={} elapsedMs={} errorCode={}",
                         toolName, toolCallId, elapsedMs, result.errorCode());
             }
+            if (traceRecorder != null) {
+                traceRecorder.record(toolName, toolCallId, rawArguments,
+                        result.success(), result.errorCode(), result.content(), elapsedMs);
+            }
             return result;
         } catch (RuntimeException e) {
             long elapsedMs = (System.nanoTime() - startedAt) / 1_000_000;
             log.error("工具执行异常 tool={} toolCallId={} elapsedMs={} exceptionType={}",
                     toolName, toolCallId, elapsedMs, e.getClass().getSimpleName());
+            if (traceRecorder != null) {
+                traceRecorder.record(toolName, toolCallId, rawArguments,
+                        false, "EXECUTION_EXCEPTION", exceptionMessage(e), elapsedMs);
+            }
             throw e;
         }
+    }
+
+    private String serializeArguments(JsonNode arguments) {
+        try {
+            return objectMapper.writeValueAsString(arguments);
+        } catch (JsonProcessingException e) {
+            return arguments.toString();
+        }
+    }
+
+    private String exceptionMessage(Throwable t) {
+        String message = t.getMessage();
+        return message == null || message.isBlank() ? t.getClass().getSimpleName() : message;
     }
 
     private void logResultMetadata(String toolName, String toolCallId, String content) {
