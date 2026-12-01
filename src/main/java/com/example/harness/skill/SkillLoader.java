@@ -41,6 +41,11 @@ public class SkillLoader {
 
     /** 根据 Skill 名称按需读取完整 Instructions。 */
     public LoadedSkill load(String name) {
+        return loadSnapshot(name).skill();
+    }
+
+    /** Reads a single byte snapshot for parsing and hashing. */
+    public SkillSnapshot loadSnapshot(String name) {
         validateRequestedName(name);
         DiscoveredSkill discovered = skills.get(name);
         if (discovered == null) {
@@ -49,16 +54,24 @@ public class SkillLoader {
 
         Path skillFile = verifySkillFile(discovered.directory(), discovered.skillFile());
         try {
-            String content = Files.readString(skillFile, StandardCharsets.UTF_8);
+            byte[] bytes = Files.readAllBytes(skillFile);
+            String content = new String(bytes, StandardCharsets.UTF_8);
             ParsedSkill parsed = parseSkillFile(skillFile, content);
             if (!parsed.metadata().name().equals(name)) {
                 throw invalidSkill(skillFile, "Skill 名称与已发现名称不一致");
             }
-            return new LoadedSkill(parsed.metadata(), parsed.instructions());
+            return new SkillSnapshot(new LoadedSkill(parsed.metadata(), parsed.instructions()), sha256(bytes));
         } catch (IOException e) {
             throw new IllegalStateException("读取 Skill 失败：" + skillFile, e);
         }
     }
+
+    private String sha256(byte[] bytes) {
+        try { return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)); }
+        catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+
+    public record SkillSnapshot(LoadedSkill skill, String fileSha256) { }
 
     private Path resolveRoot(String configuredDirectory) {
         if (configuredDirectory == null || configuredDirectory.isBlank()) {

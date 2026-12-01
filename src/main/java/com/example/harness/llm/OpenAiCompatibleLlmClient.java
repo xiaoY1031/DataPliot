@@ -52,6 +52,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         Map<String, Object> requestBody = new LinkedHashMap<>();
         requestBody.put("model", model);
         requestBody.put("messages", request.messages().stream().map(this::toApiMessage).toList());
+        if (request.maxOutputTokens() != null) requestBody.put("max_tokens", request.maxOutputTokens());
         if (!request.toolDefinitions().isEmpty()) {
             requestBody.put("tools", request.toolDefinitions().stream()
                     .map(this::toFunctionTool)
