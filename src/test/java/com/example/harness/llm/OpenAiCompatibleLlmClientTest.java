@@ -26,6 +26,26 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class OpenAiCompatibleLlmClientTest {
 
     @Test
+    void experimentOptInPreservesReasoningForNextToolRequest() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        OpenAiCompatibleLlmClient client = new OpenAiCompatibleLlmClient("synthetic-key", "https://example.test/v1", "deepseek-flash", builder, true);
+        server.expect(requestTo("https://example.test/v1/chat/completions"))
+                .andRespond(withSuccess("""
+                        {"choices":[{"message":{"role":"assistant","content":null,"reasoning_content":"synthetic reasoning",
+                        "tool_calls":[{"id":"call_1","type":"function","function":{"name":"get_project_info","arguments":"{}"}}]}}]}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://example.test/v1/chat/completions"))
+                .andExpect(jsonPath("$.messages[1].reasoning_content").value("synthetic reasoning"))
+                .andExpect(jsonPath("$.messages[2].tool_call_id").value("call_1"))
+                .andRespond(withSuccess("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"done\"}}]}", MediaType.APPLICATION_JSON));
+        var first = client.complete(new LlmRequest(List.of(LlmMessage.user("synthetic")), List.of(new ProjectInfoTool().definition())));
+        assertEquals("synthetic reasoning", first.assistantMessage().reasoningContent());
+        client.complete(new LlmRequest(List.of(LlmMessage.user("synthetic"), first.assistantMessage(), LlmMessage.tool("call_1", "synthetic")), List.of(new ProjectInfoTool().definition())));
+        server.verify();
+    }
+
+    @Test
     void sendsStructuredRequestAndParsesAnswerAndUsage() {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();

@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
@@ -28,14 +29,23 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
     private final RestClient restClient;
     private final String apiKey;
     private final String model;
+    private final boolean preserveReasoning;
 
+    @Autowired
     public OpenAiCompatibleLlmClient(
             @Value("${llm.api-key}") String apiKey,
             @Value("${llm.base-url}") String baseUrl,
             @Value("${llm.model}") String model,
             RestClient.Builder builder) {
+        this(apiKey, baseUrl, model, builder, false);
+    }
+
+    /** Experiment-only opt-in for providers requiring reasoning_content across tool calls. */
+    public OpenAiCompatibleLlmClient(String apiKey, String baseUrl, String model,
+            RestClient.Builder builder, boolean preserveReasoning) {
         this.apiKey = apiKey;
         this.model = model;
+        this.preserveReasoning = preserveReasoning;
         this.restClient = builder.baseUrl(baseUrl).build();
         log.info("OpenAI 兼容模型客户端已配置 model={} apiHost={}", model, apiHost(baseUrl));
     }
@@ -74,6 +84,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("role", message.role().apiValue());
         result.put("content", message.content());
+        if (preserveReasoning && message.reasoningContent() != null) result.put("reasoning_content", message.reasoningContent());
         if (!message.toolCalls().isEmpty()) {
             result.put("tool_calls", message.toolCalls().stream()
                     .map(this::toApiToolCall)
@@ -121,7 +132,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         String responseModel = optionalTextOrDefault(response.path("model"), model);
         LlmUsage usage = parseUsage(response.path("usage"));
         return new LlmResponse(
-                LlmMessage.assistant(content, toolCalls),
+                LlmMessage.assistant(content, toolCalls, preserveReasoning ? optionalTextOrNull(message.path("reasoning_content")) : null),
                 finishReason,
                 responseModel,
                 usage);
@@ -167,10 +178,18 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         if (!usage.isObject()) {
             return LlmUsage.unknown();
         }
+        long prompt = optionalLong(usage.path("prompt_tokens"));
+        long hit = optionalLong(usage.path("prompt_cache_hit_tokens"));
+        long detailHit = optionalLong(usage.path("prompt_tokens_details").path("cached_tokens"));
+        long miss = optionalLong(usage.path("prompt_cache_miss_tokens"));
+        if (hit >= 0 && detailHit >= 0 && hit != detailHit) { hit = -1; miss = -1; detailHit = -1; }
+        if (hit < 0) hit = detailHit;
+        if (prompt >= 0 && ((hit >= 0 && hit > prompt) || (miss >= 0 && miss > prompt)
+                || (hit >= 0 && miss >= 0 && miss != prompt - hit))) { hit = -1; miss = -1; }
         return new LlmUsage(
-                optionalLong(usage.path("prompt_tokens")),
+                prompt,
                 optionalLong(usage.path("completion_tokens")),
-                optionalLong(usage.path("total_tokens")));
+                optionalLong(usage.path("total_tokens")), hit, miss);
     }
 
     private long optionalLong(JsonNode node) {

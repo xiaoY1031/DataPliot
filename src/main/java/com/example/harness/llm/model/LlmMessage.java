@@ -7,13 +7,18 @@ public record LlmMessage(
         Role role,
         String content,
         List<LlmToolCall> toolCalls,
-        String toolCallId) {
+        String toolCallId,
+        String reasoningContent) {
 
     public LlmMessage {
         if (role == null) {
             throw new IllegalArgumentException("消息角色不能为空");
         }
         toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
+    }
+
+    public LlmMessage(Role role, String content, List<LlmToolCall> toolCalls, String toolCallId) {
+        this(role, content, toolCalls, toolCallId, null);
     }
 
     public static LlmMessage user(String content) {
@@ -26,6 +31,10 @@ public record LlmMessage(
 
     public static LlmMessage assistant(String content, List<LlmToolCall> toolCalls) {
         return new LlmMessage(Role.ASSISTANT, content, toolCalls, null);
+    }
+
+    public static LlmMessage assistant(String content, List<LlmToolCall> toolCalls, String reasoningContent) {
+        return new LlmMessage(Role.ASSISTANT, content, toolCalls, null, reasoningContent);
     }
 
     public static LlmMessage tool(String toolCallId, String content) {
