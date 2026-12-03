@@ -1,0 +1,132 @@
+[
+  {
+    "caseId": "shop-count",
+    "positive": "店铺：30",
+    "negative": "店铺：999999",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "shop-category-distribution",
+    "positive": "总店铺数：30\n美食：9 家，占 30.0%\nKTV：5 家，占 16.67%\n丽人·美发：2\n健身运动：2\n按摩·足疗：2\n美容SPA：2\n亲子游乐：2\n酒吧：2\n轰趴馆：2\n美睫·美甲：2\nTop 2：14\nTop 2：46.67%",
+    "negative": "总店铺数：999999\n美食：9 家，占 30.0%\nKTV：5 家，占 16.67%\n丽人·美发：2\n健身运动：2\n按摩·足疗：2\n美容SPA：2\n亲子游乐：2\n酒吧：2\n轰趴馆：2\n美睫·美甲：2\nTop 2：14\nTop 2：46.67%",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "estimated-sales-top5",
+    "positive": "Mamala(杭州远洋乐堤港店)：3920510\nINLOVE KTV(水晶城店)：2698275\n开乐迪KTV（运河上街店）：1801697\n幸福里老北京涮锅（丝联店）：1239030\n讴K拉量贩KTV(北城天地店)：1101826\n全部店铺：19777107\nTop 5：10761338\nTop 5：54.41%\n估算",
+    "negative": "Mamala(杭州远洋乐堤港店)：999999\nINLOVE KTV(水晶城店)：2698275\n开乐迪KTV（运河上街店）：1801697\n幸福里老北京涮锅（丝联店）：1239030\n讴K拉量贩KTV(北城天地店)：1101826\n全部店铺：19777107\nTop 5：10761338\nTop 5：54.41%\n估算",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "shop-food-value-filter",
+    "positive": "| 店铺 | 均价 | 销量 | 评分 |\n| --- | --- | --- | --- |\n| 新白鹿餐厅(运河上街店) | 61 | 12035 | 4.7 |\n| 炉鱼(拱墅万达广场店) | 85 | 2631 | 4.7 |\n| 浅草屋寿司（运河上街店） | 88 | 2406 | 4.6 |\n| 蔡馬洪涛烤肉·老北京铜锅涮羊肉 | 85 | 2160 | 4.6 |",
+    "negative": "| 店铺 | 均价 | 销量 | 评分 |\n| --- | --- | --- | --- |\n| 新白鹿餐厅(运河上街店) | 999999 | 12035 | 4.7 |\n| 炉鱼(拱墅万达广场店) | 85 | 2631 | 4.7 |\n| 浅草屋寿司（运河上街店） | 88 | 2406 | 4.6 |\n| 蔡馬洪涛烤肉·老北京铜锅涮羊肉 | 85 | 2160 | 4.6 |",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "shop-area-top3",
+    "positive": "| 商圈 | 店铺数 | 均价 | 总销量 | 评分 |\n| --- | --- | --- | --- | --- |\n| 运河上街 | 7 | 95.86 | 51191 | 4.51 |\n| 北部新城 | 4 | 112.25 | 23733 | 4.65 |\n| 大关 | 4 | 142.5 | 10296 | 4.5 |",
+    "negative": "| 商圈 | 店铺数 | 均价 | 总销量 | 评分 |\n| --- | --- | --- | --- | --- |\n| 运河上街 | 999999 | 95.86 | 51191 | 4.51 |\n| 北部新城 | 4 | 112.25 | 23733 | 4.65 |\n| 大关 | 4 | 142.5 | 10296 | 4.5 |",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "order-status-october-2026",
+    "positive": "未支付：6\n已支付：5\n已核销：6\n已取消：6\n订单总数：23\n去重用户数：23\ncreate_time",
+    "negative": "未支付：999999\n已支付：5\n已核销：6\n已取消：6\n订单总数：23\n去重用户数：23\ncreate_time",
+    "goldStatus": "GOLD_PENDING",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "user-paid-amount-rank",
+    "positive": "| 用户 ID | 竞赛排名 | 昵称 | 订单数 | 支付金额 |\n| --- | --- | --- | --- | --- |\n| 10 | 1 | user_88arndojw9 | 1 | 298.0 |\n| 22 | 1 | user_r3kh1g6aah | 1 | 298.0 |\n| 34 | 1 | user_a2pgu8cr21 | 1 | 298.0 |\n| 14 | 4 | user_f3rymyt1q5 | 1 | 258.0 |\n| 26 | 4 | user_nevyd3c5ux | 1 | 258.0 |\n| 38 | 4 | user_4w7xeo2yyt | 1 | 258.0 |",
+    "negative": "| 用户 ID | 竞赛排名 | 昵称 | 订单数 | 支付金额 |\n| --- | --- | --- | --- | --- |\n| 999999 | 1 | user_88arndojw9 | 1 | 298.0 |\n| 22 | 1 | user_r3kh1g6aah | 1 | 298.0 |\n| 34 | 1 | user_a2pgu8cr21 | 1 | 298.0 |\n| 14 | 4 | user_f3rymyt1q5 | 1 | 258.0 |\n| 26 | 4 | user_nevyd3c5ux | 1 | 258.0 |\n| 38 | 4 | user_4w7xeo2yyt | 1 | 258.0 |",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "shop-paid-amount-rank",
+    "positive": "| 店铺名称 | 排名 | 订单数 | 支付金额 |\n| --- | --- | --- | --- |\n| 开乐迪KTV（运河上街店） | 1 | 6 | 1668.0 |\n| 海底捞火锅(水晶城购物中心店） | 2 | 6 | 1014.0 |\n| 蔡馬洪涛烤肉·老北京铜锅涮羊肉 | 3 | 3 | 300.0 |\n| 103茶餐厅 | 4 | 3 | 150.0 |\n支付金额",
+    "negative": "| 店铺名称 | 排名 | 订单数 | 支付金额 |\n| --- | --- | --- | --- |\n| 开乐迪KTV（运河上街店） | 999999 | 6 | 1668.0 |\n| 海底捞火锅(水晶城购物中心店） | 2 | 6 | 1014.0 |\n| 蔡馬洪涛烤肉·老北京铜锅涮羊肉 | 3 | 3 | 300.0 |\n| 103茶餐厅 | 4 | 3 | 150.0 |\n支付金额",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "order-lifecycle-consistency",
+    "positive": "| 状态 | 订单数 | pay_time | use_time | refund_time |\n| --- | --- | --- | --- | --- |\n| 未支付 | 9 | 0 | 0 | 0 |\n| 已支付 | 9 | 9 | 0 | 0 |\n| 已核销 | 9 | 9 | 9 | 0 |\n| 已取消 | 9 | 9 | 0 | 9 |\nNULL",
+    "negative": "| 状态 | 订单数 | pay_time | use_time | refund_time |\n| --- | --- | --- | --- | --- |\n| 未支付 | 999999 | 0 | 0 | 0 |\n| 已支付 | 9 | 9 | 0 | 0 |\n| 已核销 | 9 | 9 | 9 | 0 |\n| 已取消 | 9 | 9 | 0 | 9 |\nNULL",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "sign-daily-week1-202611",
+    "positive": "| 日期 | 签到人数 |\n| --- | --- |\n| 2026-11-01 | 23 |\n| 2026-11-02 | 23 |\n| 2026-11-03 | 22 |\n| 2026-11-04 | 22 |\n| 2026-11-05 | 23 |\n| 2026-11-06 | 23 |\n| 2026-11-07 | 22 |\n签到记录总数：158\n去重用户数：30\n最大签到人数：23\n峰值日期：2026-11-01、2026-11-02、2026-11-05、2026-11-06",
+    "negative": "| 日期 | 签到人数 |\n| --- | --- |\n| 999999-11-01 | 23 |\n| 2026-11-02 | 23 |\n| 2026-11-03 | 22 |\n| 2026-11-04 | 22 |\n| 2026-11-05 | 23 |\n| 2026-11-06 | 23 |\n| 2026-11-07 | 22 |\n签到记录总数：158\n去重用户数：30\n最大签到人数：23\n峰值日期：2026-11-01、2026-11-02、2026-11-05、2026-11-06",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "blog-engagement-top5",
+    "positive": "| blog_id | 标题 | 点赞数 | 评论数 | 互动量 |\n| --- | --- | --- | --- | --- |\n| 40 | 周末探店｜悦己美容SPA体验分享 | 94 | 3 | 97 |\n| 31 | 周末探店｜小勇士儿童运动馆体验分享 | 91 | 3 | 94 |\n| 39 | 周末探店｜云端瑜伽普拉提体验分享 | 83 | 3 | 86 |\n| 30 | 周末探店｜悦己美容SPA体验分享 | 80 | 3 | 83 |\n| 47 | 周末探店｜魅(杭州远洋乐堤港店)体验分享 | 75 | 2 | 77 |",
+    "negative": "| blog_id | 标题 | 点赞数 | 评论数 | 互动量 |\n| --- | --- | --- | --- | --- |\n| 999999 | 周末探店｜悦己美容SPA体验分享 | 94 | 3 | 97 |\n| 31 | 周末探店｜小勇士儿童运动馆体验分享 | 91 | 3 | 94 |\n| 39 | 周末探店｜云端瑜伽普拉提体验分享 | 83 | 3 | 86 |\n| 30 | 周末探店｜悦己美容SPA体验分享 | 80 | 3 | 83 |\n| 47 | 周末探店｜魅(杭州远洋乐堤港店)体验分享 | 75 | 2 | 77 |",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "follow-fan-count-consistency",
+    "positive": "| 用户 ID | 昵称 | 实际粉丝数 | 存储粉丝数 |\n| --- | --- | --- | --- |\n| 2 | 可可今天不吃肉 | 3 | 3 |\n| 5 | 可爱多 | 3 | 3 |\n| 27 | user_oow4frmjp3 | 3 | 3 |\n关注关系总数：101\n资料行数：50\n粉丝数一致：50\n粉丝数不一致：0",
+    "negative": "| 用户 ID | 昵称 | 实际粉丝数 | 存储粉丝数 |\n| --- | --- | --- | --- |\n| 999999 | 可可今天不吃肉 | 3 | 3 |\n| 5 | 可爱多 | 3 | 3 |\n| 27 | user_oow4frmjp3 | 3 | 3 |\n关注关系总数：101\n资料行数：50\n粉丝数一致：50\n粉丝数不一致：0",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  },
+  {
+    "caseId": "seckill-active-at-start",
+    "positive": "| voucher_id | 店铺 | 库存 | 支付金额 | 抵扣金额 |\n| --- | --- | --- | --- | --- |\n| 16 | 103茶餐厅 | 41 | 50.0 | 29.9 |\n| 17 | 新白鹿餐厅(运河上街店) | 54 | 188.0 | 99.0 |\n| 18 | 海底捞火锅(水晶城购物中心店） | 67 | 238.0 | 129.0 |\n| 19 | 开乐迪KTV（运河上街店） | 80 | 258.0 | 128.0 |\n| 20 | INLOVE KTV(水晶城店) | 93 | 198.0 | 99.0 |\n| 21 | 星聚会KTV(拱墅区万达店) | 106 | 328.0 | 168.0 |\n有效券数量：6\n库存合计：441",
+    "negative": "| voucher_id | 店铺 | 库存 | 支付金额 | 抵扣金额 |\n| --- | --- | --- | --- | --- |\n| 999999 | 103茶餐厅 | 41 | 50.0 | 29.9 |\n| 17 | 新白鹿餐厅(运河上街店) | 54 | 188.0 | 99.0 |\n| 18 | 海底捞火锅(水晶城购物中心店） | 67 | 238.0 | 129.0 |\n| 19 | 开乐迪KTV（运河上街店） | 80 | 258.0 | 128.0 |\n| 20 | INLOVE KTV(水晶城店) | 93 | 198.0 | 99.0 |\n| 21 | 星聚会KTV(拱墅区万达店) | 106 | 328.0 | 168.0 |\n有效券数量：6\n库存合计：441",
+    "goldStatus": "VERSIONED_FIXTURE_ONLY",
+    "source": "evaluation/cases.json",
+    "sourceSchemaVersion": "1.0",
+    "sourceSha256": "3d2ea9887af0c2ff9c72f766a7dc7a36d6269723d438150237e67bc979cb0fd8",
+    "construction": "Synthetic answer assembled from existing Gold and assertion expected values; negative replaces the first numeric value with 999999. Not a database validation."
+  }
+]
