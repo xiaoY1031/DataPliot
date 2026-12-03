@@ -50,8 +50,9 @@ public final class PersistentBudget {
             if (s.tripped || s.unknown || s.inFlight || s.activeTrial != null || s.pendingCallNo != 0 || s.pendingCostNanos != 0
                     || s.pendingPromptEstimate != null || s.pendingPromptBound != null || s.requests >= limits.maxRequests()) throw new IllegalStateException("Existing budget is unavailable");
             if (s.comparisonRunId == null) { s.comparisonRunId = comparisonRunId; s.comparisonStartedMillis = now; }
-            if (!comparisonRunId.equals(s.comparisonRunId) || now < s.comparisonStartedMillis || now - s.comparisonStartedMillis >= limits.maxRunDuration().toMillis() || s.comparisonTrials >= 30) throw new IllegalStateException("Comparison budget unavailable or expired");
-            s.comparisonTrials++; s.activeTrial = trialId; s.activeComparison = true; s.trialRequests = 0; s.trialPrompt = 0; s.trialInputLimit = 30_000; s.trialStartedMillis = now;
+            int comparisonLimit = limits.maxRequests() == 400 ? 32 : 30;
+            if (!comparisonRunId.equals(s.comparisonRunId) || now < s.comparisonStartedMillis || now - s.comparisonStartedMillis >= limits.maxRunDuration().toMillis() || s.comparisonTrials >= comparisonLimit) throw new IllegalStateException("Comparison budget unavailable or expired");
+            s.comparisonTrials++; s.activeTrial = trialId; s.activeComparison = true; s.trialRequests = 0; s.trialPrompt = 0; s.trialInputLimit = limits.maxRequests() == 400 ? 100_000 : 30_000; s.trialStartedMillis = now;
         });
     }
     /** One separately identified diagnostic shares the existing run's request and cost limits. */

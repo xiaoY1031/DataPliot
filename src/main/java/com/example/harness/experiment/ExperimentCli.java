@@ -30,7 +30,7 @@ public final class ExperimentCli {
             String[] pair = arg.substring(2).split("=", 2);
             if (options.put(pair[0], pair[1]) != null) throw new IllegalArgumentException("Duplicate option: " + pair[0]);
         }
-        if (!options.keySet().stream().allMatch(Set.of("mode", "run-id", "output", "groups", "cases", "repeats", "seed", "dry-run", "authorized", "protected-smoke", "base-url", "defer-trial", "supplement-trial", "confirm-duplicate-cost", "diagnostic", "answer-policy", "jdbc-policy", "comparison")::contains)) throw new IllegalArgumentException("Unknown option");
+        if (!options.keySet().stream().allMatch(Set.of("mode", "run-id", "output", "groups", "cases", "repeats", "seed", "dry-run", "authorized", "protected-smoke", "base-url", "defer-trial", "supplement-trial", "confirm-duplicate-cost", "diagnostic", "answer-policy", "jdbc-policy", "comparison", "continue-from")::contains)) throw new IllegalArgumentException("Unknown option");
         if ("real".equals(options.get("mode"))) {
             runReal(options);
             return;
@@ -152,6 +152,9 @@ public final class ExperimentCli {
         if (options.containsKey("protected-smoke")) throw new IllegalArgumentException("Unsupported real mode option");
         String id = options.get("run-id");
         if (id == null || !id.matches("[A-Za-z0-9-]+")) throw new IllegalArgumentException("Explicit run ID required");
+        boolean continuation = options.containsKey("continue-from");
+        if (continuation && (!comparison || !ComparisonContinuation.SOURCE.equals(options.get("continue-from")) || !ComparisonContinuation.RUN.equals(id)
+                || !"42".equals(options.getOrDefault("seed", "42")))) throw new IllegalArgumentException("Invalid comparison continuation");
         String base = options.getOrDefault("base-url", "https://api.deepseek.com");
         var uri = java.net.URI.create(base);
         boolean local = "http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost()) && uri.getPort() > 0 && uri.getUserInfo() == null && (uri.getPath() == null || uri.getPath().isEmpty());
@@ -168,7 +171,8 @@ public final class ExperimentCli {
         if (new HashSet<>(groups).size() != groups.size() || new HashSet<>(cases).size() != cases.size()) throw new IllegalArgumentException("Duplicate group or case");
         if (options.containsKey("dry-run")) {
             if (comparison && "true".equals(options.get("dry-run"))) {
-                var plan = new ComparisonSchedule().create(id, Long.parseLong(options.getOrDefault("seed", "42")));
+                var plan = continuation ? ComparisonContinuation.plan(Path.of(options.getOrDefault("output", "experiment-runs")), Base64.getDecoder().decode(requireEnvironment("DATAPILOT_SNAPSHOT_KEY")), new ObjectMapper())
+                        : new ComparisonSchedule().create(id, Long.parseLong(options.getOrDefault("seed", "42")));
                 var previewMapper = new ObjectMapper();
                 Path original = Path.of("experiment-runs/real-pilot-20261202-0906");
                 var originalStore = new ExperimentResultStore(original, previewMapper);
@@ -222,7 +226,8 @@ public final class ExperimentCli {
         var loader = new SkillLoader("skills");
         var registry = new ToolRegistry(List.of(new ListTablesTool(dataSource, mapper), new DescribeTableTool(dataSource, mapper), new SearchSchemaTool(dataSource, mapper), new SampleTableDataTool(dataSource, mapper, policy, mapping), new ExecuteReadonlySqlTool(dataSource, mapper, policy, mapping), new LoadSkillTool(loader)));
         var runner = new ExperimentRunner(); long seed = Long.parseLong(options.getOrDefault("seed", "42"));
-        var comparisonPlan = comparison ? new ComparisonSchedule().create(id, seed) : List.<ComparisonSchedule.Trial>of();
+        var comparisonPlan = continuation ? ComparisonContinuation.plan(Path.of(options.getOrDefault("output", "experiment-runs")), key, mapper)
+                : comparison ? new ComparisonSchedule().create(id, seed) : List.<ComparisonSchedule.Trial>of();
         var schedule = comparison ? comparisonPlan.stream().map(t -> new ExperimentRunner.TrialSpec(t.id(), t.caseId(), t.repeat(), "D")).toList() : runner.schedule(id, cases, repeats, seed, groups);
         Map<String, ComparisonSchedule.Trial> comparisonById = new HashMap<>(); comparisonPlan.forEach(t -> comparisonById.put(t.id(), t));
         Path directory = Path.of(options.getOrDefault("output", "experiment-runs")).resolve(id);
@@ -239,6 +244,16 @@ public final class ExperimentCli {
             Map<String, String> toolHashes = new TreeMap<>();
             for (var definition : registry.listDefinitions()) toolHashes.put(definition.name(), sha256(mapper.writeValueAsBytes(definition)));
             manifest.put("toolDefinitionSha256", toolHashes);
+            if (continuation) {
+                var prior = mapper.readTree(Path.of(options.getOrDefault("output", "experiment-runs"), ComparisonContinuation.SOURCE, "manifest.json").toFile());
+                if (!mapper.valueToTree(inputHashes).equals(prior.path("inputSha256")) || !mapper.valueToTree(toolHashes).equals(prior.path("toolDefinitionSha256"))
+                        || !"deepseek-flash".equals(prior.path("model").asText()) || !manifest.get("jdbcPolicy").equals(prior.path("jdbcPolicy").asText())) throw new IllegalStateException("Comparison inputs changed");
+                manifest.put("sourceRun", ComparisonContinuation.SOURCE); manifest.put("sourcePositionStart", 7); manifest.put("sourcePositionEnd", 30);
+                var originalPlan = new ComparisonSchedule().create(ComparisonContinuation.SOURCE, 42);
+                var positionMapping = new ArrayList<Map<String, Object>>();
+                for (int i = 0; i < comparisonPlan.size(); i++) positionMapping.add(Map.of("position", i + 7, "sourceTrialId", originalPlan.get(i + 6).id(), "continuationTrialId", comparisonPlan.get(i).id()));
+                manifest.put("sourcePositionMap", positionMapping);
+            }
         }
         manifest.put("protection", Map.of("snapshotKind", "ENCRYPTED_REDACTED", "algorithm", "AES-256-GCM"));
         if (!comparison && groups.contains("D") && cases.contains("order-status-october-2026")) {
@@ -250,8 +265,8 @@ public final class ExperimentCli {
             } else manifest.put("orderEvidencePolicy", Map.of("version", "v3", "sha256", sha256(Files.readAllBytes(Path.of("src/main/resources/prompts/order-evidence-v3.md"))), "timestampHandling", "SESSION_WALL_TIME_UNSPECIFIED_ZONE"));
         }
         if (diagnostic) manifest.put("budgetRunId", "real-pilot-20261202-0906");
-        manifest.put("budget", Map.of("authorizedCny", 10, "stopCny", 8, "maxTrials", 40, "maxRequests", 320, "maxRequestsPerTrial", 8, "maxOutputTokens", 2048));
-        manifest.put("inputTokenPolicy", Map.of("kind", "ESTIMATE_NOT_HARD_LIMIT", "maxTrial", 30000, "maxRun", 1200000, "marginPercent", 20, "marginTokens", 256, "modelRevision", "08c8657f02291e11b6f6b63e0e16014f8e748518", "tokenizersVersion", "0.22.2"));
+        manifest.put("budget", Map.of("authorizedCny", continuation ? 15 : 10, "stopCny", continuation ? 12 : 8, "maxTrials", 40, "maxRequests", continuation ? 400 : 320, "maxRequestsPerTrial", continuation ? 12 : 8, "maxOutputTokens", 2048));
+        manifest.put("inputTokenPolicy", Map.of("kind", "ESTIMATE_NOT_HARD_LIMIT", "maxTrial", continuation ? 100000 : 30000, "maxRun", continuation ? 2200000 : 1200000, "marginPercent", 20, "marginTokens", 256, "modelRevision", "08c8657f02291e11b6f6b63e0e16014f8e748518", "tokenizersVersion", "0.22.2"));
         Path manifestFile = directory.resolve("manifest.json"); byte[] manifestBytes = mapper.writeValueAsBytes(manifest);
         if (Files.exists(manifestFile)) {
             if (!store.verifyChecked(manifestFile) || !mapper.readTree(manifestFile.toFile()).equals(mapper.readTree(manifestBytes))) throw new IllegalStateException("Manifest verification failed");
@@ -259,7 +274,8 @@ public final class ExperimentCli {
             if (Files.exists(directory)) try (var entries = Files.list(directory)) { if (entries.findAny().isPresent()) throw new IllegalStateException("Run directory already exists"); }
             store.writeChecked(manifestFile, manifestBytes);
         }
-        var limits = new BudgetLimits(40, 1, 320, 1_200_000, 655_360, 1_855_360, 8, Duration.ofMinutes(15), Duration.ofDays(1));
+        var limits = continuation ? new BudgetLimits(40, 1, 400, 2_200_000, 655_360, 2_855_360, 12, Duration.ofMinutes(30), Duration.ofDays(2))
+                : new BudgetLimits(40, 1, 320, 1_200_000, 655_360, 1_855_360, 8, Duration.ofMinutes(15), Duration.ofDays(1));
         var budgetStore = store;
         if (diagnostic || comparison) {
             Path original = Path.of(comparison && !local ? "experiment-runs" : options.getOrDefault("output", "experiment-runs")).resolve("real-pilot-20261202-0906");
@@ -270,7 +286,7 @@ public final class ExperimentCli {
             var originalManifest = mapper.readTree(original.resolve("manifest.json").toFile());
             if (!"real-pilot-20261202-0906".equals(originalManifest.path("runId").asText()) || !fingerprint.equals(originalManifest.path("datasetSha256").asText())) throw new IOException("Original run does not match dataset");
         }
-        var budget = new PersistentBudget(budgetStore, limits, 2048, 8_000_000_000L);
+        var budget = new PersistentBudget(budgetStore, limits, 2048, continuation ? 12_000_000_000L : 8_000_000_000L);
         if (options.containsKey("supplement-trial")) {
             if (!"true".equals(options.get("confirm-duplicate-cost")) || options.containsKey("defer-trial")) throw new IllegalArgumentException("Supplement requires explicit duplicate-cost confirmation");
             var original = schedule.stream().filter(t -> t.trialId().equals(options.get("supplement-trial"))).findFirst().orElseThrow(() -> new IllegalArgumentException("Original trial is not in the run"));
