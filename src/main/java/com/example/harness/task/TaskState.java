@@ -10,6 +10,7 @@ import java.util.List;
 public class TaskState {
 
     private final String taskId;
+    private final String ownerPrincipalId;
     private final String goal;
     private Status status;
     private final List<LlmMessage> conversationHistory = new ArrayList<>();
@@ -25,8 +26,9 @@ public class TaskState {
     private final Instant createdAt;
     private Instant updatedAt;
 
-    TaskState(String taskId, String goal) {
+    TaskState(String taskId, String ownerPrincipalId, String goal) {
         this.taskId = taskId;
+        this.ownerPrincipalId = ownerPrincipalId;
         this.goal = goal;
         this.status = Status.CREATED;
         this.createdAt = Instant.now();
@@ -35,6 +37,10 @@ public class TaskState {
 
     public String taskId() {
         return taskId;
+    }
+
+    public String ownerPrincipalId() {
+        return ownerPrincipalId;
     }
 
     public String goal() {

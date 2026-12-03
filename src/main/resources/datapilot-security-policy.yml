@@ -1,0 +1,63 @@
+version: "1"
+
+principals:
+  - development-local
+
+tools:
+  - load_skill
+  - get_project_info
+  - list_files
+  - list_tables
+  - describe_table
+  - sample_table_data
+  - search_schema
+  - execute_readonly_sql
+  - run_python_analysis
+  - generate_chart
+
+datasources:
+  default:
+    access: ALLOW
+    databases: {}
+
+authorizations:
+  - principal: development-local
+    tool: load_skill
+    datasource: default
+    operations: [TOOL_EXECUTE]
+  - principal: development-local
+    tool: get_project_info
+    datasource: default
+    operations: [TOOL_EXECUTE]
+  - principal: development-local
+    tool: list_files
+    datasource: default
+    operations: [TOOL_EXECUTE]
+  - principal: development-local
+    tool: list_tables
+    datasource: default
+    operations: [TOOL_EXECUTE]
+  - principal: development-local
+    tool: describe_table
+    datasource: default
+    operations: [TOOL_EXECUTE]
+  - principal: development-local
+    tool: sample_table_data
+    datasource: default
+    operations: [TOOL_EXECUTE]
+  - principal: development-local
+    tool: search_schema
+    datasource: default
+    operations: [TOOL_EXECUTE]
+  - principal: development-local
+    tool: execute_readonly_sql
+    datasource: default
+    operations: [TOOL_EXECUTE]
+  - principal: development-local
+    tool: run_python_analysis
+    datasource: default
+    operations: [TOOL_EXECUTE]
+  - principal: development-local
+    tool: generate_chart
+    datasource: default
+    operations: [TOOL_EXECUTE]

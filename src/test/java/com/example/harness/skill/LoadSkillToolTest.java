@@ -14,6 +14,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.example.harness.security.SecurityTestSupport.execute;
+import static com.example.harness.security.SecurityTestSupport.executor;
 
 class LoadSkillToolTest {
 
@@ -25,9 +27,9 @@ class LoadSkillToolTest {
         SkillLoader loader = loaderWithSkill();
         LoadSkillTool loadSkillTool = new LoadSkillTool(loader);
         ToolRegistry registry = new ToolRegistry(List.of(loadSkillTool));
-        ToolExecutor executor = new ToolExecutor(registry, new ObjectMapper());
+        ToolExecutor executor = executor(registry, new ObjectMapper());
 
-        var result = executor.execute("call-1", "load_skill", "{\"name\":\"data-analysis\"}");
+        var result = execute(executor, "call-1", "load_skill", "{\"name\":\"data-analysis\"}");
 
         assertTrue(result.success());
         assertTrue(result.content().contains("ANALYSIS_RULES"));
@@ -37,13 +39,13 @@ class LoadSkillToolTest {
 
     @Test
     void returnsExplicitErrorsForUnknownAndInvalidSkillNames() throws IOException {
-        ToolExecutor executor = new ToolExecutor(
+        ToolExecutor executor = executor(
                 new ToolRegistry(List.of(new LoadSkillTool(loaderWithSkill()))),
                 new ObjectMapper());
 
-        var unknown = executor.execute("call-1", "load_skill", "{\"name\":\"missing-skill\"}");
-        var invalid = executor.execute("call-2", "load_skill", "{\"name\":\"../outside\"}");
-        var missingName = executor.execute("call-3", "load_skill", "{}");
+        var unknown = execute(executor, "call-1", "load_skill", "{\"name\":\"missing-skill\"}");
+        var invalid = execute(executor, "call-2", "load_skill", "{\"name\":\"../outside\"}");
+        var missingName = execute(executor, "call-3", "load_skill", "{}");
 
         assertFalse(unknown.success());
         assertEquals("UNKNOWN_SKILL", unknown.errorCode());

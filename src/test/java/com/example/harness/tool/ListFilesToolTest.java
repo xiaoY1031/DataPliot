@@ -13,6 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.example.harness.security.SecurityTestSupport.execute;
+import static com.example.harness.security.SecurityTestSupport.executor;
 
 class ListFilesToolTest {
     @TempDir
@@ -47,9 +49,9 @@ class ListFilesToolTest {
         Map<?, ?> properties = (Map<?, ?>) definition.parameters().get("properties");
         Map<?, ?> pathSchema = (Map<?, ?>) properties.get("path");
         ToolRegistry registry = new ToolRegistry(List.of(tool));
-        ToolExecutor executor = new ToolExecutor(registry, new ObjectMapper());
+        ToolExecutor executor = executor(registry, new ObjectMapper());
 
-        ToolResult result = executor.execute("call_1", "list_files", "{\"path\":\".\"}");
+        ToolResult result = execute(executor, "call_1", "list_files", "{\"path\":\".\"}");
 
         assertEquals("list_files", definition.name());
         assertEquals(List.of("path"), definition.parameters().get("required"));
@@ -62,11 +64,11 @@ class ListFilesToolTest {
     @Test
     void rejectsInvalidInvocationArguments() {
         ToolRegistry registry = new ToolRegistry(List.of(new ListFilesTool(root.toString())));
-        ToolExecutor executor = new ToolExecutor(registry, new ObjectMapper());
+        ToolExecutor executor = executor(registry, new ObjectMapper());
 
-        ToolResult missing = executor.execute("call_1", "list_files", "{}");
-        ToolResult wrongType = executor.execute("call_2", "list_files", "{\"path\":1}");
-        ToolResult outsideWorkspace = executor.execute("call_3", "list_files", "{\"path\":\"..\"}");
+        ToolResult missing = execute(executor, "call_1", "list_files", "{}");
+        ToolResult wrongType = execute(executor, "call_2", "list_files", "{\"path\":1}");
+        ToolResult outsideWorkspace = execute(executor, "call_3", "list_files", "{\"path\":\"..\"}");
 
         assertFalse(missing.success());
         assertEquals("INVALID_ARGUMENTS", missing.errorCode());

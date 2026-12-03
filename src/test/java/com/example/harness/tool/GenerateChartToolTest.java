@@ -21,6 +21,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static com.example.harness.security.SecurityTestSupport.execute;
+import static com.example.harness.security.SecurityTestSupport.executor;
 
 class GenerateChartToolTest {
 
@@ -34,7 +36,7 @@ class GenerateChartToolTest {
     private final GenerateChartTool tool = new GenerateChartTool(
             sqlValidator, queryExecutor, dataValidator, chartRunner, artifactStore,
             properties, objectMapper);
-    private final ToolExecutor executor = new ToolExecutor(
+    private final ToolExecutor executor = executor(
             new ToolRegistry(List.of(tool)), objectMapper);
 
     @Test
@@ -127,9 +129,9 @@ class GenerateChartToolTest {
 
     @Test
     void validatesArgumentsThroughExistingToolExecutor() {
-        ToolResult missing = executor.execute(
+        ToolResult missing = com.example.harness.security.SecurityTestSupport.execute(executor,
                 "call-1", "generate_chart", "{\"sql\":\"SELECT 1\"}");
-        ToolResult extra = executor.execute(
+        ToolResult extra = com.example.harness.security.SecurityTestSupport.execute(executor,
                 "call-2", "generate_chart",
                 "{\"sql\":\"SELECT 1\",\"chart_type\":\"bar\","
                         + "\"title\":\"t\",\"unknown\":true}");
@@ -171,6 +173,7 @@ class GenerateChartToolTest {
                 .put("x", x)
                 .put("y", y)
                 .toString();
-        return executor.execute("call-chart", "generate_chart", arguments);
+        return com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call-chart", "generate_chart", arguments);
     }
 }

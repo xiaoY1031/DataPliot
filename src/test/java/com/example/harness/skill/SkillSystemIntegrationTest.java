@@ -7,6 +7,8 @@ import com.example.harness.llm.model.LlmMessage;
 import com.example.harness.llm.model.LlmRequest;
 import com.example.harness.llm.model.LlmResponse;
 import com.example.harness.llm.model.LlmToolCall;
+import com.example.harness.security.Principal;
+import com.example.harness.security.SecurityContextFactory;
 import com.example.harness.task.TaskState;
 import com.example.harness.task.TaskStore;
 import com.example.harness.tool.ToolExecutor;
@@ -28,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static com.example.harness.security.SecurityTestSupport.executor;
+import static com.example.harness.security.SecurityTestSupport.principal;
 
 class SkillSystemIntegrationTest {
 
@@ -56,12 +60,14 @@ class SkillSystemIntegrationTest {
                 skillLoader,
                 new ByteArrayResource("Base system prompt".getBytes(StandardCharsets.UTF_8)));
         LlmClient llmClient = mock(LlmClient.class);
+        Principal principal = principal();
         AgentLoop agentLoop = new AgentLoop(
                 llmClient,
-                new ToolExecutor(registry, new ObjectMapper()),
+                executor(registry, new ObjectMapper()),
                 registry,
-                contextManager);
-        TaskState task = taskStore.create("分析已有销售数据");
+                contextManager,
+                new SecurityContextFactory("default"));
+        TaskState task = taskStore.create(principal, "分析已有销售数据");
         AtomicInteger requests = new AtomicInteger();
 
         when(llmClient.complete(any())).thenAnswer(invocation -> {
@@ -96,8 +102,8 @@ class SkillSystemIntegrationTest {
             };
         });
 
-        assertEquals("已按分析流程检查数据。", agentLoop.run(task, "请分析这些数据"));
-        assertEquals("继续分析结论。", agentLoop.run(task, "继续解释刚才的发现"));
+        assertEquals("已按分析流程检查数据。", agentLoop.run(principal, task, "请分析这些数据"));
+        assertEquals("继续分析结论。", agentLoop.run(principal, task, "继续解释刚才的发现"));
         assertEquals(2, task.turnCount());
         assertEquals(6, task.conversationHistory().size());
         assertEquals(LlmMessage.Role.TOOL, task.conversationHistory().get(2).role());

@@ -31,6 +31,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static com.example.harness.security.SecurityTestSupport.executor;
 
 class ExecuteReadonlySqlToolTest {
 
@@ -42,7 +43,7 @@ class ExecuteReadonlySqlToolTest {
     private final ResultSetMetaData metadata = mock(ResultSetMetaData.class);
     private final ExecuteReadonlySqlTool tool = new ExecuteReadonlySqlTool(dataSource, objectMapper);
     private final ToolRegistry registry = new ToolRegistry(List.of(tool));
-    private final ToolExecutor executor = new ToolExecutor(registry, objectMapper);
+    private final ToolExecutor executor = executor(registry, objectMapper);
 
     @Test
     void definesRequiredSqlParameterAndExposesToolThroughRegistry() {
@@ -252,9 +253,12 @@ class ExecuteReadonlySqlToolTest {
 
     @Test
     void rejectsMissingWrongTypeAndUnexpectedArguments() {
-        ToolResult missing = executor.execute("call_1", "execute_readonly_sql", "{}");
-        ToolResult wrongType = executor.execute("call_2", "execute_readonly_sql", "{\"sql\":1}");
-        ToolResult extra = executor.execute("call_3", "execute_readonly_sql",
+        ToolResult missing = com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call_1", "execute_readonly_sql", "{}");
+        ToolResult wrongType = com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call_2", "execute_readonly_sql", "{\"sql\":1}");
+        ToolResult extra = com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call_3", "execute_readonly_sql",
                 "{\"sql\":\"SELECT 1\",\"url\":\"jdbc:mysql://other\"}");
 
         assertEquals("INVALID_ARGUMENTS", missing.errorCode());
@@ -499,10 +503,11 @@ class ExecuteReadonlySqlToolTest {
         DataSource failedDataSource = mock(DataSource.class);
         when(failedDataSource.getConnection()).thenThrow(
                 new SQLException("jdbc:mysql://private password=secret"));
-        ToolExecutor failedExecutor = new ToolExecutor(
+        ToolExecutor failedExecutor = executor(
                 new ToolRegistry(List.of(new ExecuteReadonlySqlTool(failedDataSource, objectMapper))),
                 objectMapper);
-        ToolResult connectionFailure = failedExecutor.execute(
+        ToolResult connectionFailure = com.example.harness.security.SecurityTestSupport.execute(
+                failedExecutor,
                 "call_failed", "execute_readonly_sql", "{\"sql\":\"SELECT 1\"}");
 
         assertEquals("DATABASE_CONNECTION_ERROR", connectionFailure.errorCode());
@@ -546,8 +551,9 @@ class ExecuteReadonlySqlToolTest {
         String arguments = objectMapper.createObjectNode().put("sql", sql).toString();
         ToolExecutor targetExecutor = targetTool == tool
                 ? executor
-                : new ToolExecutor(new ToolRegistry(List.of(targetTool)), objectMapper);
-        return targetExecutor.execute("call_execute_sql", "execute_readonly_sql", arguments);
+                : executor(new ToolRegistry(List.of(targetTool)), objectMapper);
+        return com.example.harness.security.SecurityTestSupport.execute(
+                targetExecutor, "call_execute_sql", "execute_readonly_sql", arguments);
     }
 
     private ExecuteReadonlySqlTool toolWithPolicy(

@@ -23,6 +23,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static com.example.harness.security.SecurityTestSupport.execute;
+import static com.example.harness.security.SecurityTestSupport.executor;
 
 class DescribeTableToolTest {
 
@@ -40,7 +42,7 @@ class DescribeTableToolTest {
     private final ResultSet indexes = mock(ResultSet.class);
     private final DescribeTableTool tool = new DescribeTableTool(dataSource, objectMapper);
     private final ToolRegistry registry = new ToolRegistry(List.of(tool));
-    private final ToolExecutor executor = new ToolExecutor(registry, objectMapper);
+    private final ToolExecutor executor = executor(registry, objectMapper);
 
     @Test
     void definesRequiredTableNameAndExposesToolThroughRegistry() {
@@ -258,11 +260,15 @@ class DescribeTableToolTest {
 
     @Test
     void rejectsMissingInvalidAndUnexpectedArgumentsBeforeConnecting() {
-        ToolResult missing = executor.execute("call_1", "describe_table", "{}");
-        ToolResult blank = executor.execute("call_2", "describe_table", "{\"table_name\":\" \"}");
-        ToolResult unsafe = executor.execute("call_3", "describe_table",
+        ToolResult missing = com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call_1", "describe_table", "{}");
+        ToolResult blank = com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call_2", "describe_table", "{\"table_name\":\" \"}");
+        ToolResult unsafe = com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call_3", "describe_table",
                 "{\"table_name\":\"other.post\"}");
-        ToolResult extra = executor.execute("call_4", "describe_table",
+        ToolResult extra = com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call_4", "describe_table",
                 "{\"table_name\":\"post\",\"database\":\"other\"}");
 
         assertEquals("INVALID_ARGUMENTS", missing.errorCode());
@@ -373,7 +379,8 @@ class DescribeTableToolTest {
     }
 
     private ToolResult execute(String tableName) {
-        return executor.execute("call_describe_table", "describe_table",
+        return com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call_describe_table", "describe_table",
                 "{\"table_name\":" + objectMapper.valueToTree(tableName) + "}");
     }
 

@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.example.harness.security.SecurityTestSupport.principal;
 
 class ContextManagerTest {
 
@@ -44,7 +45,7 @@ class ContextManagerTest {
     void buildsSystemTaskAndConversationContextInOrder() {
         TaskStore store = new TaskStore();
         ContextManager manager = manager(store);
-        TaskState task = store.create("分析项目");
+        TaskState task = store.create(principal(), "分析项目");
         manager.appendUserMessage(task, "先查看项目");
         manager.appendFinalAnswer(task, LlmMessage.assistant("项目已查看", List.of()));
 
@@ -74,7 +75,7 @@ class ContextManagerTest {
                 store,
                 new SkillLoader(skillsRoot.toString()),
                 new ByteArrayResource("基础系统提示".getBytes(StandardCharsets.UTF_8)));
-        TaskState task = store.create("分析数据");
+        TaskState task = store.create(principal(), "分析数据");
 
         List<LlmMessage> messages = manager.buildMessages(task);
 
@@ -91,7 +92,7 @@ class ContextManagerTest {
     void savesCompleteToolExchangeWithMatchingIds() {
         TaskStore store = new TaskStore();
         ContextManager manager = manager(store);
-        TaskState task = store.create("查看项目和目录");
+        TaskState task = store.create(principal(), "查看项目和目录");
         LlmMessage assistant = LlmMessage.assistant(null, List.of(
                 new LlmToolCall("call_1", "function", "get_project_info", "{}"),
                 new LlmToolCall("call_2", "function", "list_files", "{\"path\":\".\"}")));
@@ -111,7 +112,7 @@ class ContextManagerTest {
     void rejectsIncompleteOrDuplicateToolResultsWithoutWritingHistory() {
         TaskStore store = new TaskStore();
         ContextManager manager = manager(store);
-        TaskState task = store.create("查看项目和目录");
+        TaskState task = store.create(principal(), "查看项目和目录");
         LlmMessage assistant = LlmMessage.assistant(null, List.of(
                 new LlmToolCall("call_1", "function", "get_project_info", "{}"),
                 new LlmToolCall("call_2", "function", "list_files", "{\"path\":\".\"}")));
@@ -130,7 +131,7 @@ class ContextManagerTest {
     void rejectsDuplicateIdsInAssistantToolCalls() {
         TaskStore store = new TaskStore();
         ContextManager manager = manager(store);
-        TaskState task = store.create("重复调用");
+        TaskState task = store.create(principal(), "重复调用");
         LlmMessage assistant = LlmMessage.assistant(null, List.of(
                 new LlmToolCall("call_1", "function", "get_project_info", "{}"),
                 new LlmToolCall("call_1", "function", "list_files", "{\"path\":\".\"}")));
@@ -145,8 +146,8 @@ class ContextManagerTest {
     void keepsDifferentTaskHistoriesIsolatedAndImmutable() {
         TaskStore store = new TaskStore();
         ContextManager manager = manager(store);
-        TaskState first = store.create("任务一");
-        TaskState second = store.create("任务二");
+        TaskState first = store.create(principal(), "任务一");
+        TaskState second = store.create(principal(), "任务二");
         manager.appendUserMessage(first, "第一条消息");
 
         assertEquals(1, first.conversationHistory().size());

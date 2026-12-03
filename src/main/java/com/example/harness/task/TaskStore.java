@@ -2,6 +2,8 @@ package com.example.harness.task;
 
 import com.example.harness.llm.model.LlmMessage;
 import com.example.harness.llm.model.LlmUsage;
+import com.example.harness.security.Principal;
+import com.example.harness.security.SecurityErrorCode;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -16,31 +18,50 @@ public class TaskStore {
     private final ConcurrentMap<String, TaskState> tasks = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Object> taskLocks = new ConcurrentHashMap<>();
 
-    public TaskState create(String goal) {
+    public TaskState create(Principal principal, String goal) {
+        requirePrincipal(principal);
         if (goal == null || goal.isBlank()) {
             throw new IllegalArgumentException("任务目标不能为空");
         }
         String taskId = UUID.randomUUID().toString();
-        TaskState task = new TaskState(taskId, goal);
+        TaskState task = new TaskState(taskId, principal.id(), goal);
         tasks.put(taskId, task);
         taskLocks.put(taskId, new Object());
         return task;
     }
 
-    public TaskState require(String taskId) {
+    public TaskState require(String taskId, Principal principal) {
+        requirePrincipal(principal);
         TaskState task = tasks.get(taskId);
         if (task == null) {
             throw new UnknownTaskException(taskId);
         }
+        verifyOwner(task, principal);
         return task;
     }
 
     /** 同一 taskId 的请求在任务锁内串行执行，避免历史消息交错写入。 */
-    public <T> T withTaskLock(String taskId, TaskOperation<T> operation) {
-        TaskState task = require(taskId);
+    public <T> T withTaskLock(
+            String taskId,
+            Principal principal,
+            TaskOperation<T> operation) {
+        TaskState task = require(taskId, principal);
         Object lock = taskLocks.get(taskId);
         synchronized (lock) {
+            verifyOwner(task, principal);
             return operation.apply(task);
+        }
+    }
+
+    private void requirePrincipal(Principal principal) {
+        if (principal == null) {
+            throw new TaskAccessDeniedException();
+        }
+    }
+
+    private void verifyOwner(TaskState task, Principal principal) {
+        if (!task.ownerPrincipalId().equals(principal.id())) {
+            throw new TaskAccessDeniedException();
         }
     }
 
@@ -103,6 +124,16 @@ public class TaskStore {
     public static class UnknownTaskException extends IllegalArgumentException {
         public UnknownTaskException(String taskId) {
             super("任务不存在：" + taskId);
+        }
+    }
+
+    public static class TaskAccessDeniedException extends SecurityException {
+        public TaskAccessDeniedException() {
+            super(SecurityErrorCode.TASK_ACCESS_DENIED.publicMessage());
+        }
+
+        public String errorCode() {
+            return SecurityErrorCode.TASK_ACCESS_DENIED.code();
         }
     }
 }

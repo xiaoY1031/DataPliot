@@ -21,6 +21,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static com.example.harness.security.SecurityTestSupport.execute;
+import static com.example.harness.security.SecurityTestSupport.executor;
 
 class ListTablesToolTest {
 
@@ -31,7 +33,7 @@ class ListTablesToolTest {
     private final ResultSet tables = mock(ResultSet.class);
     private final ListTablesTool tool = new ListTablesTool(dataSource, objectMapper);
     private final ToolRegistry registry = new ToolRegistry(List.of(tool));
-    private final ToolExecutor executor = new ToolExecutor(registry, objectMapper);
+    private final ToolExecutor executor = executor(registry, objectMapper);
 
     @Test
     void definesParameterlessToolAndExposesItThroughRegistry() {
@@ -129,7 +131,8 @@ class ListTablesToolTest {
 
     @Test
     void rejectsArgumentsWithoutOpeningAConnection() {
-        ToolResult result = executor.execute("call_1", "list_tables",
+        ToolResult result = com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call_1", "list_tables",
                 "{\"url\":\"jdbc:mysql://untrusted/other\"}");
 
         assertFalse(result.success());
@@ -183,7 +186,8 @@ class ListTablesToolTest {
     }
 
     private ToolResult execute() {
-        return executor.execute("call_list_tables", "list_tables", "{}");
+        return com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call_list_tables", "list_tables", "{}");
     }
 
     private void prepareMetadata() throws SQLException {

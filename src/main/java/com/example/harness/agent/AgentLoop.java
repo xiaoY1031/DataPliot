@@ -7,7 +7,11 @@ import com.example.harness.llm.model.LlmResponse;
 import com.example.harness.llm.model.LlmToolCall;
 import com.example.harness.llm.model.LlmUsage;
 import com.example.harness.context.ContextManager;
+import com.example.harness.security.Principal;
+import com.example.harness.security.SecurityContext;
+import com.example.harness.security.SecurityContextFactory;
 import com.example.harness.task.TaskState;
+import com.example.harness.task.TaskStore;
 import com.example.harness.tool.ToolDefinition;
 import com.example.harness.tool.ToolExecutor;
 import com.example.harness.tool.ToolRegistry;
@@ -33,24 +37,32 @@ public class AgentLoop {
     private final ToolExecutor toolExecutor;
     private final ToolRegistry toolRegistry;
     private final ContextManager contextManager;
+    private final SecurityContextFactory securityContextFactory;
 
     /** 由 Spring 注入模型客户端、工具执行器和注册表。 */
     public AgentLoop(
             LlmClient llmClient,
             ToolExecutor toolExecutor,
             ToolRegistry toolRegistry,
-            ContextManager contextManager) {
+            ContextManager contextManager,
+            SecurityContextFactory securityContextFactory) {
         this.llmClient = llmClient;
         this.toolExecutor = toolExecutor;
         this.toolRegistry = toolRegistry;
         this.contextManager = contextManager;
+        this.securityContextFactory = securityContextFactory;
     }
 
     /**
      * 维护单次请求的完整消息历史。正常阶段最多请求模型十次；仍未完成时进入一次性五次收尾阶段，
      * 最后一次关闭工具并要求模型基于已有证据返回最终正文。
      */
-    public String run(TaskState task, String userMessage) {
+    public String run(Principal principal, TaskState task, String userMessage) {
+        if (principal == null
+                || task == null
+                || !task.ownerPrincipalId().equals(principal.id())) {
+            throw new TaskStore.TaskAccessDeniedException();
+        }
         contextManager.appendUserMessage(task, userMessage);
         var toolDefinitions = toolRegistry.listDefinitions();
 
@@ -123,7 +135,10 @@ public class AgentLoop {
                 List<LlmMessage> toolMessages = new ArrayList<>();
                 int toolFailureCount = 0;
                 for (LlmToolCall toolCall : toolCalls) {
+                    SecurityContext securityContext = securityContextFactory.create(
+                            principal, toolCall.name(), task.taskId());
                     ToolResult result = toolExecutor.execute(
+                            securityContext,
                             toolCall.id(),
                             toolCall.name(),
                             toolCall.arguments());

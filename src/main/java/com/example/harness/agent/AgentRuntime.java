@@ -1,5 +1,6 @@
 package com.example.harness.agent;
 
+import com.example.harness.security.Principal;
 import com.example.harness.task.TaskState;
 import com.example.harness.task.TaskStore;
 import org.slf4j.Logger;
@@ -22,18 +23,21 @@ public class AgentRuntime {
     }
 
     /** 不传 taskId 时创建新任务；传入时继续已有任务。 */
-    public AgentResult run(String requestedTaskId, String userMessage) {
+    public AgentResult run(
+            Principal principal,
+            String requestedTaskId,
+            String userMessage) {
         long startedAt = System.nanoTime();
         String taskId = "unresolved";
         try {
             TaskState task = requestedTaskId == null || requestedTaskId.isBlank()
-                    ? taskStore.create(userMessage)
-                    : taskStore.require(requestedTaskId);
+                    ? taskStore.create(principal, userMessage)
+                    : taskStore.require(requestedTaskId, principal);
             taskId = task.taskId();
             MDC.put("taskId", taskId);
             log.info("Turn 开始 taskId={} goalLength={}", taskId, task.goal().length());
 
-            AgentResult result = taskStore.withTaskLock(taskId, lockedTask -> {
+            AgentResult result = taskStore.withTaskLock(taskId, principal, lockedTask -> {
                 int initialModelRequests = lockedTask.modelRequestCount();
                 int initialToolCalls = lockedTask.toolCallCount();
                 int initialToolFailures = lockedTask.toolFailureCount();
@@ -43,7 +47,7 @@ public class AgentRuntime {
                 int initialUsageReports = lockedTask.modelUsageReportCount();
                 taskStore.start(lockedTask);
                 try {
-                    String answer = agentLoop.run(lockedTask, userMessage);
+                    String answer = agentLoop.run(principal, lockedTask, userMessage);
                     taskStore.complete(lockedTask);
                     log.info("Agent 返回最终答案 taskId={} answerLength={}",
                             lockedTask.taskId(), answer.length());
@@ -64,7 +68,8 @@ public class AgentRuntime {
             log.info("Turn 正常结束 taskId={} elapsedMs={}", taskId, elapsedMillis(startedAt));
             return result;
         } catch (RuntimeException e) {
-            if (e instanceof TaskStore.UnknownTaskException) {
+            if (e instanceof TaskStore.UnknownTaskException
+                    || e instanceof TaskStore.TaskAccessDeniedException) {
                 log.warn("Turn 异常结束 taskId={} elapsedMs={} exceptionType={}",
                         taskId, elapsedMillis(startedAt), e.getClass().getSimpleName());
             } else {

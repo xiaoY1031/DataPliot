@@ -29,6 +29,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static com.example.harness.security.SecurityTestSupport.execute;
 
 class SampleTableDataToolTest {
 
@@ -100,17 +101,21 @@ class SampleTableDataToolTest {
             prepareQuery("SELECT `id` FROM `post` ORDER BY `id` LIMIT ?");
             defineRowColumns(new Column("id", Types.BIGINT, "BIGINT"));
             when(rows.next()).thenReturn(false);
-            ToolResult result = executor.execute("call", "sample_table_data",
+            ToolResult result = com.example.harness.security.SecurityTestSupport.execute(
+                    executor, "call", "sample_table_data",
                     "{\"table_name\":\"post\",\"limit\":" + limit + "}");
             assertTrue(result.success(), result.toString());
             verify(statement).setInt(1, limit);
         }
 
-        ToolResult zero = executor.execute("call", "sample_table_data",
+        ToolResult zero = com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call", "sample_table_data",
                 "{\"table_name\":\"post\",\"limit\":0}");
-        ToolResult eleven = executor.execute("call", "sample_table_data",
+        ToolResult eleven = com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call", "sample_table_data",
                 "{\"table_name\":\"post\",\"limit\":11}");
-        ToolResult extra = executor.execute("call", "sample_table_data",
+        ToolResult extra = com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call", "sample_table_data",
                 "{\"table_name\":\"post\",\"where\":\"1=1\"}");
         assertEquals("INVALID_SAMPLE_LIMIT", zero.errorCode());
         assertEquals("INVALID_SAMPLE_LIMIT", eleven.errorCode());
@@ -271,11 +276,13 @@ class SampleTableDataToolTest {
     }
 
     private ToolExecutor executor(SampleTableDataTool tool) {
-        return new ToolExecutor(new ToolRegistry(List.of(tool)), objectMapper);
+        return com.example.harness.security.SecurityTestSupport.executor(
+                new ToolRegistry(List.of(tool)), objectMapper);
     }
 
     private ToolResult execute(SampleTableDataTool tool, String arguments) {
-        return executor(tool).execute("call_sample", "sample_table_data", arguments);
+        return com.example.harness.security.SecurityTestSupport.execute(
+                executor(tool), "call_sample", "sample_table_data", arguments);
     }
 
     private void prepareConnection() throws SQLException {

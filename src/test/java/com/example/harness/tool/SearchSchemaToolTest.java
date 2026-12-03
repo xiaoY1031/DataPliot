@@ -23,6 +23,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static com.example.harness.security.SecurityTestSupport.execute;
+import static com.example.harness.security.SecurityTestSupport.executor;
 
 class SearchSchemaToolTest {
 
@@ -36,7 +38,7 @@ class SearchSchemaToolTest {
     private final ResultSet columns = mock(ResultSet.class);
     private final SearchSchemaTool tool = new SearchSchemaTool(dataSource, objectMapper);
     private final ToolRegistry registry = new ToolRegistry(List.of(tool));
-    private final ToolExecutor executor = new ToolExecutor(registry, objectMapper);
+    private final ToolExecutor executor = executor(registry, objectMapper);
 
     @Test
     void definesKeywordSearchAndExposesItThroughRegistry() {
@@ -235,7 +237,8 @@ class SearchSchemaToolTest {
         };
 
         for (String arguments : invalidArguments) {
-            ToolResult result = executor.execute("call_search_schema", "search_schema", arguments);
+            ToolResult result = com.example.harness.security.SecurityTestSupport.execute(
+                    executor, "call_search_schema", "search_schema", arguments);
             assertFalse(result.success(), arguments);
         }
         verifyNoInteractions(dataSource);
@@ -277,7 +280,8 @@ class SearchSchemaToolTest {
     }
 
     private ToolResult execute(String... keywords) throws Exception {
-        return executor.execute(
+        return com.example.harness.security.SecurityTestSupport.execute(
+                executor,
                 "call_search_schema",
                 "search_schema",
                 objectMapper.writeValueAsString(Map.of("keywords", List.of(keywords))));

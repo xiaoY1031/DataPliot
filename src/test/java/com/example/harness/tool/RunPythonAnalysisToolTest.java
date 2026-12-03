@@ -18,6 +18,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static com.example.harness.security.SecurityTestSupport.execute;
+import static com.example.harness.security.SecurityTestSupport.executor;
 
 class RunPythonAnalysisToolTest {
 
@@ -28,7 +30,7 @@ class RunPythonAnalysisToolTest {
     private final PythonAnalysisProperties properties = new PythonAnalysisProperties();
     private final RunPythonAnalysisTool tool = new RunPythonAnalysisTool(
             validator, queryExecutor, runner, properties, objectMapper);
-    private final ToolExecutor executor = new ToolExecutor(
+    private final ToolExecutor executor = executor(
             new ToolRegistry(List.of(tool)), objectMapper);
 
     @Test
@@ -123,9 +125,9 @@ class RunPythonAnalysisToolTest {
 
     @Test
     void validatesArgumentsThroughExistingToolExecutor() {
-        ToolResult missing = executor.execute(
+        ToolResult missing = com.example.harness.security.SecurityTestSupport.execute(executor,
                 "call-1", "run_python_analysis", "{\"sql\":\"SELECT 1\"}");
-        ToolResult extra = executor.execute(
+        ToolResult extra = com.example.harness.security.SecurityTestSupport.execute(executor,
                 "call-2",
                 "run_python_analysis",
                 "{\"sql\":\"SELECT 1\",\"code\":\"result = {}\",\"path\":\"x\"}");
@@ -139,6 +141,7 @@ class RunPythonAnalysisToolTest {
                 .put("sql", sql)
                 .put("code", code)
                 .toString();
-        return executor.execute("call-python", "run_python_analysis", arguments);
+        return com.example.harness.security.SecurityTestSupport.execute(
+                executor, "call-python", "run_python_analysis", arguments);
     }
 }

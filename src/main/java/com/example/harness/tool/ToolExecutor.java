@@ -1,14 +1,24 @@
 package com.example.harness.tool;
 
+import com.example.harness.security.AuthorizationDecision;
+import com.example.harness.security.OperationKind;
+import com.example.harness.security.PolicyEngine;
+import com.example.harness.security.PolicySnapshot;
+import com.example.harness.security.SecurityAccessException;
+import com.example.harness.security.SecurityAuditEvent;
+import com.example.harness.security.SecurityAuditLogger;
+import com.example.harness.security.SecurityContext;
+import com.example.harness.security.SecurityErrorCode;
+import com.example.harness.security.ToolAuthorizer;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.example.harness.trace.ToolTraceRecorder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -21,27 +31,83 @@ public class ToolExecutor {
     private final ToolRegistry toolRegistry;
     private final ObjectMapper objectMapper;
     private final ToolTraceRecorder traceRecorder;
+    private final PolicyEngine policyEngine;
+    private final ToolAuthorizer toolAuthorizer;
+    private final SecurityAuditLogger securityAuditLogger;
 
-    public ToolExecutor(ToolRegistry toolRegistry, ObjectMapper objectMapper) {
-        this(toolRegistry, objectMapper, null);
-    }
-
-    @Autowired
-    public ToolExecutor(ToolRegistry toolRegistry, ObjectMapper objectMapper, ToolTraceRecorder traceRecorder) {
+    public ToolExecutor(
+            ToolRegistry toolRegistry,
+            ObjectMapper objectMapper,
+            ToolTraceRecorder traceRecorder,
+            PolicyEngine policyEngine,
+            ToolAuthorizer toolAuthorizer,
+            SecurityAuditLogger securityAuditLogger) {
         this.toolRegistry = toolRegistry;
         this.objectMapper = objectMapper;
         this.traceRecorder = traceRecorder;
+        this.policyEngine = policyEngine;
+        this.toolAuthorizer = toolAuthorizer;
+        this.securityAuditLogger = securityAuditLogger;
     }
 
-    /** 兼容现有无参数工具调用方的执行入口。 */
+    /** 缺少可信安全上下文的旧入口始终失败关闭。 */
     public String execute(String toolName) {
         return execute(null, toolName, "{}").toModelContent();
     }
 
-    /** 解析模型返回的原始参数，并将格式错误转换为工具结果，避免中断智能体循环。 */
+    /** 缺少可信安全上下文的旧入口始终失败关闭。 */
     public ToolResult execute(String toolCallId, String toolName, String rawArguments) {
+        return execute(null, toolCallId, toolName, rawArguments);
+    }
+
+    /** 授权通过后才解析模型参数并执行工具。 */
+    public ToolResult execute(
+            SecurityContext securityContext,
+            String toolCallId,
+            String toolName,
+            String rawArguments) {
         return executeLogged(toolCallId, toolName, rawArguments,
-                () -> executeRaw(toolCallId, toolName, rawArguments));
+                () -> authorizeAndExecute(
+                        securityContext, toolCallId, toolName, rawArguments));
+    }
+
+    private ToolResult authorizeAndExecute(
+            SecurityContext context,
+            String toolCallId,
+            String toolName,
+            String rawArguments) {
+        OperationKind operation = OperationKind.TOOL_EXECUTE;
+        if (context == null || context.principal() == null) {
+            return denied(context, toolName, operation, null, SecurityErrorCode.CONTEXT_REQUIRED);
+        }
+        if (!context.toolName().equals(toolName)) {
+            return denied(context, toolName, operation, null, SecurityErrorCode.CONTEXT_MISMATCH);
+        }
+
+        PolicySnapshot snapshot;
+        try {
+            snapshot = policyEngine.acquireSnapshot();
+        } catch (SecurityAccessException e) {
+            return denied(context, toolName, operation, null, e.error());
+        } catch (RuntimeException e) {
+            return denied(context, toolName, operation, null, SecurityErrorCode.POLICY_UNAVAILABLE);
+        }
+
+        AuthorizationDecision toolDecision = toolAuthorizer.authorize(context, operation, snapshot);
+        if (!toolDecision.allowed()) {
+            return denied(context, toolName, operation, snapshot, toolDecision.denialReason());
+        }
+        AuthorizationDecision resourceDecision = policyEngine.authorizeDataSource(context, snapshot);
+        if (!resourceDecision.allowed()) {
+            return denied(context, toolName, operation, snapshot, resourceDecision.denialReason());
+        }
+        if (toolRegistry.find(toolName).isEmpty()) {
+            return denied(context, toolName, operation, snapshot, SecurityErrorCode.TOOL_UNKNOWN);
+        }
+
+        securityAuditLogger.record(auditEvent(
+                context, toolName, operation, snapshot, true, null));
+        return executeRaw(toolCallId, toolName, rawArguments);
     }
 
     private ToolResult executeRaw(String toolCallId, String toolName, String rawArguments) {
@@ -61,24 +127,48 @@ public class ToolExecutor {
     }
 
     public ToolResult execute(ToolInvocation invocation) {
+        return execute((SecurityContext) null, invocation);
+    }
+
+    public ToolResult execute(SecurityContext securityContext, ToolInvocation invocation) {
         String callId = invocation == null ? null : invocation.toolCallId();
         String toolName = invocation == null ? null : invocation.name();
         String rawArguments = invocation == null || invocation.arguments() == null
                 ? "{}"
                 : serializeArguments(invocation.arguments());
-        return executeLogged(callId, toolName, rawArguments, () -> executeInvocation(invocation));
+        return executeLogged(callId, toolName, rawArguments,
+                () -> authorizeAndExecute(
+                        securityContext, callId, toolName, rawArguments));
     }
 
-    private ToolResult executeInvocation(ToolInvocation invocation) {
-        if (invocation == null) {
-            return ToolResult.failure("INVALID_INVOCATION", "工具调用不能为空");
-        }
+    private ToolResult denied(
+            SecurityContext context,
+            String requestedToolName,
+            OperationKind operation,
+            PolicySnapshot snapshot,
+            SecurityErrorCode error) {
+        securityAuditLogger.record(auditEvent(
+                context, requestedToolName, operation, snapshot, false, error));
+        return ToolResult.failure(error.code(), error.publicMessage());
+    }
 
-        AgentTool tool = toolRegistry.find(invocation.name()).orElse(null);
-        if (tool == null) {
-            return ToolResult.failure("UNKNOWN_TOOL", "不支持的工具：" + invocation.name());
-        }
-        return execute(tool, invocation);
+    private SecurityAuditEvent auditEvent(
+            SecurityContext context,
+            String requestedToolName,
+            OperationKind operation,
+            PolicySnapshot snapshot,
+            boolean authorized,
+            SecurityErrorCode error) {
+        return new SecurityAuditEvent(
+                context == null ? null : context.principal().id(),
+                requestedToolName,
+                context == null ? null : context.dataSourceId(),
+                context == null ? null : context.requestId(),
+                operation,
+                snapshot == null ? null : snapshot.version().value(),
+                authorized,
+                Instant.now(),
+                error == null ? null : error.code());
     }
 
     private ToolResult executeLogged(

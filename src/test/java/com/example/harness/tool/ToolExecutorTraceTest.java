@@ -14,6 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.example.harness.security.SecurityTestSupport.execute;
+import static com.example.harness.security.SecurityTestSupport.executor;
 
 class ToolExecutorTraceTest {
 
@@ -41,13 +43,13 @@ class ToolExecutorTraceTest {
     void recordsToolCallsThroughUnifiedExecutorPath() {
         ToolTraceRecorder recorder = new ToolTraceRecorder(objectMapper);
         ToolRegistry registry = new ToolRegistry(List.of(fakeTool()));
-        ToolExecutor executor = new ToolExecutor(registry, objectMapper, recorder);
+        ToolExecutor executor = executor(registry, objectMapper, recorder);
 
         MDC.put("taskId", "t1");
         MDC.put("turnId", "u1");
         MDC.put("llmCallNo", "3");
         try {
-            ToolResult result = executor.execute("call_x", "fake_tool", "{\"a\":1}");
+            ToolResult result = execute(executor, "call_x", "fake_tool", "{\"a\":1}");
             assertTrue(result.success());
         } finally {
             MDC.clear();
@@ -67,15 +69,15 @@ class ToolExecutorTraceTest {
     void recordsFailureAndUnknownToolThroughSamePath() {
         ToolTraceRecorder recorder = new ToolTraceRecorder(objectMapper);
         ToolRegistry registry = new ToolRegistry(List.of(fakeTool()));
-        ToolExecutor executor = new ToolExecutor(registry, objectMapper, recorder);
+        ToolExecutor executor = executor(registry, objectMapper, recorder);
 
         MDC.put("taskId", "t2");
         MDC.put("turnId", "u2");
         MDC.put("llmCallNo", "1");
         try {
-            ToolResult unknown = executor.execute("call_y", "missing_tool", "{}");
+            ToolResult unknown = execute(executor, "call_y", "missing_tool", "{}");
             assertFalse(unknown.success());
-            ToolResult malformed = executor.execute("call_z", "fake_tool", "not-json");
+            ToolResult malformed = execute(executor, "call_z", "fake_tool", "not-json");
             assertFalse(malformed.success());
         } finally {
             MDC.clear();
@@ -83,7 +85,7 @@ class ToolExecutorTraceTest {
 
         JsonNode trace = recorder.traceFor("t2");
         assertEquals(2, trace.path("recordCount").asInt());
-        assertEquals("UNKNOWN_TOOL", trace.path("records").get(0).path("errorCode").asText());
+        assertEquals("SECURITY_TOOL_UNKNOWN", trace.path("records").get(0).path("errorCode").asText());
         assertEquals("INVALID_ARGUMENTS", trace.path("records").get(1).path("errorCode").asText());
     }
 }

@@ -9,6 +9,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.example.harness.security.SecurityTestSupport.principal;
 
 @SpringBootTest
 class SkillSpringRegistrationTest {
@@ -27,7 +28,7 @@ class SkillSpringRegistrationTest {
         assertInstanceOf(LoadSkillTool.class,
                 toolRegistry.find("load_skill").orElseThrow());
 
-        String catalog = contextManager.buildMessages(taskStore.create("检查可用能力"))
+        String catalog = contextManager.buildMessages(taskStore.create(principal(), "检查可用能力"))
                 .get(1)
                 .content();
         assertTrue(catalog.contains("database-exploration"));

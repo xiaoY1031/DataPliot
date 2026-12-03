@@ -7,6 +7,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.example.harness.security.SecurityTestSupport.execute;
 
 @SpringBootTest(properties = {
         "llm.api-key=test-key",
@@ -24,7 +25,8 @@ class ToolExecutorTest {
     /** 验证 Spring 注入的执行器能调用本地工具；不发送真实模型 API 请求。 */
     @Test
     void shouldExecuteProjectInfoTool() {
-        String result = toolExecutor.execute("get_project_info");
+        String result = execute(
+                toolExecutor, null, "get_project_info", "{}").toModelContent();
 
         assertTrue(result.contains("Spring Boot"));
         assertTrue(result.contains("Redis"));
@@ -34,17 +36,17 @@ class ToolExecutorTest {
 
     @Test
     void returnsStructuredErrorForUnknownTool() {
-        ToolResult result = toolExecutor.execute("call_1", "missing_tool", "{}");
+        ToolResult result = execute(toolExecutor, "call_1", "missing_tool", "{}");
 
         assertFalse(result.success());
-        assertEquals("UNKNOWN_TOOL", result.errorCode());
-        assertTrue(result.toModelContent().contains("missing_tool"));
+        assertEquals("SECURITY_TOOL_UNKNOWN", result.errorCode());
     }
 
     @Test
     void rejectsMalformedAndUnexpectedArguments() {
-        ToolResult malformed = toolExecutor.execute("call_1", "get_project_info", "not-json");
-        ToolResult unexpected = toolExecutor.execute(
+        ToolResult malformed = execute(toolExecutor, "call_1", "get_project_info", "not-json");
+        ToolResult unexpected = execute(
+                toolExecutor,
                 "call_2", "get_project_info", "{\"unexpected\":true}");
 
         assertEquals("INVALID_ARGUMENTS", malformed.errorCode());

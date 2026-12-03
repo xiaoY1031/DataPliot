@@ -12,14 +12,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static com.example.harness.security.SecurityTestSupport.principal;
 
 class TaskStoreTest {
 
     @Test
     void createsUniqueTasksAndTracksStateAndProgress() {
         TaskStore store = new TaskStore();
-        TaskState first = store.create("目标一");
-        TaskState second = store.create("目标二");
+        TaskState first = store.create(principal(), "目标一");
+        TaskState second = store.create(principal(), "目标二");
 
         assertNotEquals(first.taskId(), second.taskId());
         store.start(first);
@@ -44,26 +45,28 @@ class TaskStoreTest {
     @Test
     void recordsFailureAndRejectsUnknownTask() {
         TaskStore store = new TaskStore();
-        TaskState task = store.create("失败任务");
+        TaskState task = store.create(principal(), "失败任务");
         store.start(task);
         store.fail(task, "模型失败");
 
         assertEquals(TaskState.Status.FAILED, task.status());
         assertEquals("模型失败", task.lastError());
-        assertThrows(TaskStore.UnknownTaskException.class, () -> store.require("missing"));
+        assertThrows(TaskStore.UnknownTaskException.class,
+                () -> store.require("missing", principal()));
     }
 
     @Test
     void serializesConcurrentOperationsForSameTask() throws Exception {
         TaskStore store = new TaskStore();
-        TaskState task = store.create("并发任务");
+        var owner = principal();
+        TaskState task = store.create(owner, "并发任务");
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch firstEntered = new CountDownLatch(1);
         CountDownLatch allowFirstFinish = new CountDownLatch(1);
         AtomicInteger active = new AtomicInteger();
         AtomicInteger maxActive = new AtomicInteger();
 
-        var first = pool.submit(() -> store.withTaskLock(task.taskId(), locked -> {
+        var first = pool.submit(() -> store.withTaskLock(task.taskId(), owner, locked -> {
             int current = active.incrementAndGet();
             maxActive.accumulateAndGet(current, Math::max);
             firstEntered.countDown();
@@ -72,7 +75,7 @@ class TaskStoreTest {
             return null;
         }));
         firstEntered.await(2, TimeUnit.SECONDS);
-        var second = pool.submit(() -> store.withTaskLock(task.taskId(), locked -> {
+        var second = pool.submit(() -> store.withTaskLock(task.taskId(), owner, locked -> {
             int current = active.incrementAndGet();
             maxActive.accumulateAndGet(current, Math::max);
             active.decrementAndGet();
@@ -86,6 +89,19 @@ class TaskStoreTest {
         pool.shutdownNow();
 
         assertEquals(1, maxActive.get());
+    }
+
+    @Test
+    void rejectsTaskRestoreByDifferentPrincipal() {
+        TaskStore store = new TaskStore();
+        var owner = principal("owner-a");
+        var other = principal("owner-b");
+        TaskState task = store.create(owner, "私有任务");
+
+        assertEquals("owner-a", task.ownerPrincipalId());
+        assertThrows(TaskStore.TaskAccessDeniedException.class,
+                () -> store.require(task.taskId(), other));
+        assertEquals("owner-b", other.id());
     }
 
     private void await(CountDownLatch latch) {
