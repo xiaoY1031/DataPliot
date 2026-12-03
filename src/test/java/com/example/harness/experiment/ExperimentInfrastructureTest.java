@@ -60,6 +60,8 @@ class ExperimentInfrastructureTest {
         client.complete(new LlmRequest(List.of(LlmMessage.user("synthetic")), List.of()));
         var folder = directory.resolve("snapshots/trial-1");
         assertArrayEquals(received[0], java.nio.file.Files.readAllBytes(folder.resolve("llm-1-request.json")));
+        assertTrue(store.verifyChecked(folder.resolve("request-1-TRANSPORT_ATTEMPTED.json")));
+        assertTrue(store.verifyChecked(folder.resolve("request-1-RESPONSE_RECEIVED.json")));
         assertArrayEquals(recorder.exchanges().get(0).responseBody(), java.nio.file.Files.readAllBytes(folder.resolve("llm-1-response.json")));
         var metadata = new ObjectMapper().readTree(folder.resolve("llm-1-metadata.json").toFile());
         assertEquals("fp", metadata.path("systemFingerprint").asText());
@@ -83,6 +85,9 @@ class ExperimentInfrastructureTest {
         var folder = directory.resolve("snapshots/trial-1");
         assertTrue(java.nio.file.Files.exists(folder.resolve("llm-1-request.json")));
         assertFalse(java.nio.file.Files.exists(folder.resolve("llm-1-response.json")));
+        assertTrue(store.verifyChecked(folder.resolve("request-1-TRANSPORT_ATTEMPTED.json")));
+        assertTrue(store.verifyChecked(folder.resolve("request-1-OUTCOME_UNKNOWN.json")));
+        assertFalse(java.nio.file.Files.exists(folder.resolve("request-1-RESPONSE_RECEIVED.json")));
         var metadata = new ObjectMapper().readTree(folder.resolve("llm-1-metadata.json").toFile());
         assertEquals("IOException", metadata.path("errorType").asText());
         assertEquals(ExperimentResultStore.State.UNCERTAIN, store.state("trial-1"));

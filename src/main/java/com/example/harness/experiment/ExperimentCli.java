@@ -156,6 +156,8 @@ public final class ExperimentCli {
         var uri = java.net.URI.create(base);
         boolean local = "http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost()) && uri.getPort() > 0 && uri.getUserInfo() == null && (uri.getPath() == null || uri.getPath().isEmpty());
         if (!local && !"https://api.deepseek.com".equals(base)) throw new IllegalArgumentException("Only DeepSeek or a loopback test server is allowed");
+        if (local && comparison && (!options.containsKey("output") || Path.of(options.get("output")).toAbsolutePath().normalize().equals(Path.of("experiment-runs").toAbsolutePath().normalize())))
+            throw new IllegalArgumentException("Loopback comparison requires an isolated output and ledger copy");
         List<String> groups = List.of(options.getOrDefault("groups", "A,B,C,D").split(","));
         List<String> cases = List.of(options.getOrDefault("cases", "shop-count,order-status-october-2026").split(","));
         int repeats = Integer.parseInt(options.getOrDefault("repeats", "5"));
@@ -176,6 +178,16 @@ public final class ExperimentCli {
                 boolean blocked = state.path("unknown").asBoolean(true) || state.path("inFlight").asBoolean(true) || state.path("tripped").asBoolean(true) || !state.path("activeTrial").isNull()
                         || state.path("pendingCallNo").asInt(-1) != 0 || state.path("pendingCostNanos").asLong(-1) != 0
                         || !state.path("pendingPromptEstimate").isNull() || !state.path("pendingPromptBound").isNull();
+                var config = state.path("config");
+                long promptUsed = state.path("prompt").asLong(), completionUsed = state.path("completion").asLong();
+                long outputCap = config.path("maxOutputTokens").asLong();
+                long costUsed = state.path("peakCostComplete").asBoolean() && state.path("peakCostNanos").isNumber() ? state.path("peakCostNanos").asLong() : state.path("costUpperBoundNanos").asLong();
+                long reservation = config.path("inputContextBound").asLong() * config.path("cacheMissNanosPerToken").asLong() + outputCap * config.path("outputNanosPerToken").asLong();
+                blocked |= state.path("requests").asLong() >= config.path("maxRequests").asLong()
+                        || promptUsed >= config.path("maxPromptTokens").asLong()
+                        || completionUsed + outputCap > config.path("maxCompletionTokens").asLong()
+                        || promptUsed + completionUsed + outputCap > config.path("maxTotalTokens").asLong()
+                        || costUsed + reservation > config.path("stopCostNanos").asLong();
                 Map<String,Object> budgetPreview = new LinkedHashMap<>();
                 budgetPreview.put("blocked", blocked); budgetPreview.put("requestsUsed", state.path("requests").asInt());
                 budgetPreview.put("requestsRemaining", state.path("config").path("maxRequests").asInt() - state.path("requests").asInt());
@@ -218,7 +230,16 @@ public final class ExperimentCli {
         var store = new ExperimentResultStore(directory, mapper, key);
         Map<String,Object> manifest = new LinkedHashMap<>();
         manifest.put("runId", id); manifest.put("mode", local ? "REAL_PATH_LOOPBACK_TEST" : "REAL"); manifest.put("model", "deepseek-flash"); manifest.put("seed", seed); manifest.put("schedule", schedule); manifest.put("goldVersion", gold.path("goldVersion").asText()); manifest.put("datasetSha256", fingerprint);
-        if (comparison) { manifest.put("comparisonPlan", comparisonPlan); manifest.put("jdbcPolicy", "original"); manifest.put("budgetRunId", "real-pilot-20261202-0906"); }
+        if (comparison) {
+            manifest.put("comparisonPlan", comparisonPlan); manifest.put("jdbcPolicy", "jdbc:mysql://127.0.0.1:3306/datapilot_test?serverTimezone=UTC"); manifest.put("budgetRunId", "real-pilot-20261202-0906");
+            Map<String, String> inputHashes = new TreeMap<>();
+            for (String input : List.of("src/main/resources/prompts/system.md", "src/main/resources/prompts/order-evidence-v3.md", "evaluation/cases.json", "evaluation/datapilot-test-20261202-v2/gold.json", "skills/database-exploration/SKILL.md"))
+                inputHashes.put(input, sha256(Files.readAllBytes(Path.of(input))));
+            manifest.put("inputSha256", inputHashes);
+            Map<String, String> toolHashes = new TreeMap<>();
+            for (var definition : registry.listDefinitions()) toolHashes.put(definition.name(), sha256(mapper.writeValueAsBytes(definition)));
+            manifest.put("toolDefinitionSha256", toolHashes);
+        }
         manifest.put("protection", Map.of("snapshotKind", "ENCRYPTED_REDACTED", "algorithm", "AES-256-GCM"));
         if (!comparison && groups.contains("D") && cases.contains("order-status-october-2026")) {
             if (explicitPolicies) {
@@ -241,7 +262,9 @@ public final class ExperimentCli {
         var limits = new BudgetLimits(40, 1, 320, 1_200_000, 655_360, 1_855_360, 8, Duration.ofMinutes(15), Duration.ofDays(1));
         var budgetStore = store;
         if (diagnostic || comparison) {
-            Path original = Path.of(comparison ? "experiment-runs" : options.getOrDefault("output", "experiment-runs")).resolve("real-pilot-20261202-0906");
+            Path original = Path.of(comparison && !local ? "experiment-runs" : options.getOrDefault("output", "experiment-runs")).resolve("real-pilot-20261202-0906");
+            if (local && comparison && (original.toRealPath().equals(Path.of("experiment-runs/real-pilot-20261202-0906").toRealPath())
+                    || original.resolve("budget/state.json").toRealPath().equals(Path.of("experiment-runs/real-pilot-20261202-0906/budget/state.json").toRealPath()))) throw new IllegalArgumentException("Loopback comparison cannot use the original ledger");
             budgetStore = new ExperimentResultStore(original, mapper, key);
             if (!budgetStore.verifyChecked(original.resolve("manifest.json")) || !budgetStore.verifyChecked(original.resolve("budget/state.json"))) throw new IOException("Original manifest or budget integrity failure");
             var originalManifest = mapper.readTree(original.resolve("manifest.json").toFile());
@@ -387,9 +410,8 @@ public final class ExperimentCli {
                     Map<String,Object> review = new LinkedHashMap<>();
                     review.put("caseId", trial.caseId()); review.put("answer", result.answer()); review.put("sqlEvidence", result.sqlEvidence());
                     review.put("automaticStatus", answerStatus);
-                    review.put("checklist", "shop-count".equals(trial.caseId())
-                            ? List.of("核对查询数据库、表和去重口径", "核对 SQL 返回值与 Gold", "核对答案中的每项数字及无依据结论")
-                            : List.of("核对查询时间范围和时区语义", "核对六种状态映射及各状态订单数", "核对订单总数与全局去重用户数及分组去重口径", "核对附加统计、比较和无依据结论"));
+                    review.put("coreCorrectness", "REVIEW_REQUIRED"); review.put("comprehensiveAnswerStatus", "REVIEW_REQUIRED");
+                    review.put("checklist", List.of("核对 SQL 与答案结论、Gold 的对应关系", "核对六种订单状态及映射（不适用时标记 N/A）", "核对总数、全局去重及分组去重口径", "核对分项合计", "核对额外统计和数字比较", "核对时间范围、字段语义与会话时区", "核对跨月分析和因果推断", "标记缺失或不足的证据"));
                     store.writeSensitiveChecked(snapshots.resolve("review.json"), mapper.writeValueAsBytes(review));
                 }
                 return new ExperimentRunner.TrialResult(preliminary.trialId(), preliminary.status(), preliminary.group(), preliminary.caseId(), preliminary.answer(), preliminary.wallTimeMs(), preliminary.promptTokens(), preliminary.completionTokens(), preliminary.reasoningTokens(), preliminary.cacheTokens(), preliminary.toolEvents(), answerStatus);
@@ -432,12 +454,14 @@ public final class ExperimentCli {
                 if (selectedPlan.isEmpty()) continue;
                 var ids = selectedPlan.stream().map(ComparisonSchedule.Trial::id).collect(java.util.stream.Collectors.toSet());
                 var selected = results.stream().filter(t -> ids.contains(t.trialId())).toList();
-                long exposed = 0, adopted = 0, sql = 0, corrected = 0, correctionSql = 0, calls = 0;
+                long exposed = 0, adopted = 0, dbSucceeded = 0, sql = 0, falseClaims = 0, corrected = 0, correctionSql = 0, calls = 0;
                 for (var trial : selected) {
                     Path snapshots = directory.resolve("snapshots").resolve(trial.trialId());
                     var capability = mapper.readTree(store.readSensitive(snapshots.resolve("capability.json")));
                     if (capability.path("updatedRequestSent").asBoolean()) exposed++;
-                    if (capability.path("toolsAcknowledged").asBoolean()) adopted++;
+                    if (capability.path("databaseToolAttempted").asBoolean()) adopted++;
+                    if (capability.path("databaseToolSucceeded").asBoolean()) dbSucceeded++;
+                    if (capability.path("falseNoToolsClaim").asBoolean()) falseClaims++;
                     if (capability.path("sqlExecuted").asBoolean()) sql++;
                     if (capability.path("correctionTriggered").asBoolean()) corrected++;
                     if (capability.path("correctionSucceeded").asBoolean()) correctionSql++;
@@ -452,6 +476,8 @@ public final class ExperimentCli {
                 measures.put("completion", Map.of("numerator", selected.size(), "denominator", selectedPlan.size()));
                 measures.put("exposure", Map.of("numerator", exposed, "denominator", selected.size()));
                 measures.put("adoption", Map.of("numerator", adopted, "denominator", selected.size()));
+                measures.put("databaseToolSuccess", Map.of("numerator", dbSucceeded, "denominator", selected.size()));
+                measures.put("falseNoToolsClaim", Map.of("numerator", falseClaims, "denominator", selected.size()));
                 measures.put("sqlSuccess", Map.of("numerator", sql, "denominator", selected.size()));
                 measures.put("correctionSqlSuccess", Map.of("numerator", correctionSql, "denominator", corrected));
                 measures.put("promptTokensKnown", selected.stream().filter(t -> t.promptTokens() != null).count());

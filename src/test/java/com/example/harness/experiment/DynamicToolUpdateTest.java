@@ -28,6 +28,11 @@ class DynamicToolUpdateTest {
         assertThrows(IllegalArgumentException.class, () -> ExperimentCli.main(new String[]{"--mode=real", "--authorized=true", "--run-id=diag", "--diagnostic=true", "--groups=D", "--cases=shop-count", "--repeats=2"}));
     }
 
+    @Test
+    void loopbackComparisonRejectsOriginalLedgerBeforeCredentials() {
+        assertThrows(IllegalArgumentException.class, () -> ExperimentCli.main(new String[]{"--mode=real", "--authorized=true", "--comparison=true", "--run-id=local", "--base-url=http://127.0.0.1:12345"}));
+    }
+
     private ToolRegistry registry() {
         List<AgentTool> tools = new ArrayList<>();
         tools.add(new LoadSkillTool(loader));
@@ -159,6 +164,27 @@ class DynamicToolUpdateTest {
 
     private Set<String> toolNames(JsonNode body) {
         Set<String> names = new HashSet<>(); body.path("tools").forEach(t -> names.add(t.path("function").path("name").asText())); return names;
+    }
+
+    @Test
+    void skillLoadedOnPenultimateRoundIsExposedOnLastRequest() {
+        var registry = registry();
+        var profile = AgentExecutionProfile.forGroup("D");
+        var requests = new ArrayList<com.example.harness.llm.model.LlmRequest>();
+        com.example.harness.llm.LlmClient model = request -> {
+            requests.add(request);
+            int n = requests.size();
+            if (n == 15) return new com.example.harness.llm.model.LlmResponse(com.example.harness.llm.model.LlmMessage.assistant("done", List.of()), "stop");
+            String name = n == 14 ? "load_skill" : "list_tables";
+            String args = n == 14 ? "{\"name\":\"database-exploration\"}" : "{}";
+            return new com.example.harness.llm.model.LlmResponse(com.example.harness.llm.model.LlmMessage.assistant("", List.of(new com.example.harness.llm.model.LlmToolCall("call-" + n, "function", name, args))), "tool_calls");
+        };
+        var runtime = new ExperimentAgentRuntime(model, new ExperimentToolExecutor(new ToolExecutor(registry, mapper)), new ScopedToolSet(registry, profile), new SkillProvisioner(loader, Path.of("skills")), mapper);
+        var result = runtime.run("trial", profile, "system", "question", true);
+        assertEquals(15, requests.size());
+        assertTrue(requests.get(14).toolDefinitions().stream().map(ToolDefinition::name).toList().containsAll(AgentExecutionProfile.DATABASE_TOOLS));
+        assertTrue(result.capability().updatedRequestSent());
+        assertEquals(2, result.capability().capabilityVersionAfter());
     }
 
     @Test

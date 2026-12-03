@@ -44,12 +44,14 @@ public final class LlmExchangeRecorder implements ClientHttpRequestInterceptor {
         long start = System.nanoTime();
         int callNo = exchanges.size() + 1;
         persist(callNo, "request", body);
+        transportState(callNo, "TRANSPORT_ATTEMPTED");
         try {
             ClientHttpResponse response = execution.execute(request, body);
             try {
                 byte[] responseBody = response.getBody().readAllBytes();
                 int status = response.getStatusCode().value();
                 persist(callNo, "response", responseBody);
+                transportState(callNo, "RESPONSE_RECEIVED");
                 metadata(callNo, status, (System.nanoTime() - start) / 1_000_000,
                         status >= 400 ? "HTTP_" + status : null, responseBody);
                 ExperimentTestHook.pause("response");
@@ -61,6 +63,7 @@ public final class LlmExchangeRecorder implements ClientHttpRequestInterceptor {
                 throw e;
             }
         } catch (IOException | RuntimeException e) {
+            transportState(callNo, "OUTCOME_UNKNOWN");
             metadata(callNo, null, (System.nanoTime() - start) / 1_000_000, e.getClass().getSimpleName(), null);
             exchanges.add(new ExchangeSnapshot(body.clone(), null, null, (System.nanoTime() - start) / 1_000_000,
                     e.getClass().getSimpleName()));
@@ -69,6 +72,13 @@ public final class LlmExchangeRecorder implements ClientHttpRequestInterceptor {
     }
 
     public List<ExchangeSnapshot> exchanges() { return List.copyOf(exchanges); }
+
+    private void transportState(int callNo, String state) throws IOException {
+        if (store == null) return;
+        var fields = Map.of("requestId", trialId + "-" + callNo, "trialId", trialId, "round", callNo, "state", state);
+        Path path = store.directory().resolve("snapshots").resolve(trialId).resolve("request-" + callNo + "-" + state + ".json");
+        store.writeSensitiveChecked(path, mapper.writeValueAsBytes(fields));
+    }
 
     private void persist(int callNo, String kind, byte[] data) throws IOException {
         if (store == null) return;

@@ -57,10 +57,13 @@ public final class ExperimentAgentRuntime {
         int capabilityVersion = 1;
         Set<String> newlyEnabled = Set.of();
         Set<String> sentTools = Set.of();
-        boolean updatedRequestSent = false, acknowledged = false, correctionTriggered = false;
+        boolean updatedRequestSent = false, acknowledged = false, correctionTriggered = false, falseNoToolsClaim = false;
         for (int round = 1; round <= 15; round++) {
-            Set<String> permissions = round == 15 ? Set.of() : tools.snapshot(loadedNames);
-            if (round != 15 && previousPermissions != null && !previousPermissions.equals(permissions)) {
+            Set<String> currentPermissions = tools.snapshot(loadedNames);
+            // A newly loaded Skill must be visible at least once, even on the last round.
+            boolean pendingUpdate = previousPermissions != null && !previousPermissions.equals(currentPermissions);
+            Set<String> permissions = round == 15 && !pendingUpdate ? Set.of() : currentPermissions;
+            if (pendingUpdate) {
                 var added = new HashSet<>(permissions);
                 added.removeAll(previousPermissions);
                 capabilityVersion++;
@@ -75,6 +78,16 @@ public final class ExperimentAgentRuntime {
             }
             previousPermissions = permissions;
             var definitions = tools.definitions(permissions);
+            if (store != null) {
+                var audit = new java.util.LinkedHashMap<String, Object>();
+                audit.put("requestId", trialId + "-" + round); audit.put("trialId", trialId); audit.put("round", round);
+                audit.put("state", "CONSTRUCTED"); audit.put("capabilityVersion", capabilityVersion);
+                audit.put("toolDefinitions", definitions); audit.put("loadedSkills", loadedNames.stream().sorted().toList());
+                audit.put("capabilityNotificationAdded", pendingUpdate && capabilityProtocol && profile.toolPolicy() == ToolAccessPolicy.SKILL_GATED);
+                audit.put("correctionTriggered", correctionTriggered);
+                try { store.writeSensitiveChecked(store.directory().resolve("snapshots").resolve(trialId).resolve("request-" + round + "-constructed.json"), mapper.writeValueAsBytes(audit)); }
+                catch (java.io.IOException e) { throw new java.io.UncheckedIOException("Cannot persist request audit", e); }
+            }
             LlmResponse response = client.complete(new LlmRequest(history, definitions));
             sentTools = definitions.stream().map(d -> d.name()).collect(java.util.stream.Collectors.toUnmodifiableSet());
             if (capabilityVersion > 1 && sentTools.containsAll(newlyEnabled)) updatedRequestSent = true;
@@ -85,6 +98,7 @@ public final class ExperimentAgentRuntime {
                 if (assistant.content() == null || assistant.content().isBlank()) throw new IllegalStateException("Empty final answer");
                 history.add(assistant);
                 boolean attempted = events.stream().anyMatch(e -> AgentExecutionProfile.DATABASE_TOOLS.contains(e.name()));
+                if (requiresDatabase && sentTools.containsAll(AgentExecutionProfile.DATABASE_TOOLS) && !attempted && claimsNoTools(assistant.content())) falseNoToolsClaim = true;
                 if (capabilityProtocol && !correctionTriggered && requiresDatabase && profile.toolPolicy() == ToolAccessPolicy.SKILL_GATED
                         && loadedNames.contains("database-exploration") && sentTools.containsAll(AgentExecutionProfile.DATABASE_TOOLS)
                         && !attempted && claimsNoTools(assistant.content()) && round < 14) {
@@ -94,9 +108,10 @@ public final class ExperimentAgentRuntime {
                 }
                 boolean succeeded = events.stream().anyMatch(e -> AgentExecutionProfile.DATABASE_TOOLS.contains(e.name()) && e.success());
                 boolean sql = events.stream().anyMatch(e -> "execute_readonly_sql".equals(e.name()) && e.success());
-                boolean rejected = events.stream().anyMatch(e -> AgentExecutionProfile.DATABASE_TOOLS.contains(e.name()) && !e.success());
-                String failure = requiresDatabase && !sql ? (rejected ? "TOOL_EXECUTION_REJECTED" : !attempted && !updatedRequestSent ? "CAPABILITY_UPDATE_NOT_CONSUMED" : "TOOL_AVAILABLE_BUT_NOT_USED") : null;
-                var capability = new Capability(capabilityVersion, newlyEnabled.stream().sorted().toList(), sentTools.stream().sorted().toList(), updatedRequestSent, acknowledged, attempted, succeeded, sql, correctionTriggered, correctionTriggered ? sql : null, failure);
+                boolean rejected = events.stream().anyMatch(e -> AgentExecutionProfile.DATABASE_TOOLS.contains(e.name()) && "TOOL_NOT_AUTHORIZED".equals(e.errorCode()));
+                boolean executionFailed = events.stream().anyMatch(e -> AgentExecutionProfile.DATABASE_TOOLS.contains(e.name()) && !e.success() && !"TOOL_NOT_AUTHORIZED".equals(e.errorCode()));
+                String failure = requiresDatabase && !sql ? (rejected ? "TOOL_EXECUTION_REJECTED" : executionFailed ? "DATABASE_TOOL_EXECUTION_FAILED" : attempted ? "DATABASE_TOOL_CALLED_WITHOUT_SQL" : events.isEmpty() ? "NO_TOOL_CALLED" : !updatedRequestSent ? "CAPABILITY_UPDATE_NOT_CONSUMED" : "OTHER_TOOL_CALLED_WITHOUT_SQL") : null;
+                var capability = new Capability(capabilityVersion, newlyEnabled.stream().sorted().toList(), sentTools.stream().sorted().toList(), updatedRequestSent, acknowledged, attempted, succeeded, sql, correctionTriggered, correctionTriggered ? sql : null, falseNoToolsClaim, failure);
                 return new Result(assistant.content(), List.copyOf(events), List.copyOf(loaded), List.copyOf(responses), List.copyOf(skillEvents), capability, List.copyOf(sqlEvidence));
             }
             history.add(assistant);
@@ -162,5 +177,5 @@ public final class ExperimentAgentRuntime {
             List<SqlEvidence> sqlEvidence) { }
     public record Capability(int capabilityVersionAfter, List<String> newlyEnabledTools, List<String> nextRequestTools,
             boolean updatedRequestSent, boolean toolsAcknowledged, boolean databaseToolAttempted, boolean databaseToolSucceeded,
-            boolean sqlExecuted, boolean correctionTriggered, Boolean correctionSucceeded, String failureCategory) { }
+            boolean sqlExecuted, boolean correctionTriggered, Boolean correctionSucceeded, boolean falseNoToolsClaim, String failureCategory) { }
 }
