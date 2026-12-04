@@ -3,7 +3,6 @@ package com.example.harness.tool;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
@@ -50,46 +49,15 @@ public class ReadonlyQueryExecutor {
 
     private final DataSource dataSource;
     private final ReadonlySqlValidator validator;
-    private final DatabaseResultSetMapper resultSetMapper;
     private final ObjectMapper objectMapper;
 
     public ReadonlyQueryExecutor(
             DataSource dataSource,
             ReadonlySqlValidator validator,
-            DatabaseResultSetMapper resultSetMapper,
             ObjectMapper objectMapper) {
         this.dataSource = dataSource;
         this.validator = validator;
-        this.resultSetMapper = resultSetMapper;
         this.objectMapper = objectMapper;
-    }
-
-    public ToolResult executeForTool(
-            ReadonlySqlValidator.ValidatedQuery query,
-            int maxRows,
-            int queryTimeoutSeconds) {
-        try (Connection connection = openValidatedConnection(query);
-             Statement statement = connection.createStatement()) {
-            configureStatement(statement, maxRows, queryTimeoutSeconds);
-            try (ResultSet resultSet = statement.executeQuery(query.sql())) {
-                ObjectNode content = objectMapper.createObjectNode();
-                resultSetMapper.map(
-                        resultSet,
-                        content,
-                        maxRows,
-                        query.maskedColumnIndexes(),
-                        "rowCount");
-                return ToolResult.success(content.toString());
-            }
-        } catch (QueryExecutionException e) {
-            return ToolResult.failure(e.errorCode(), e.getMessage());
-        } catch (SQLException e) {
-            return databaseFailure(e, queryTimeoutSeconds);
-        } catch (RuntimeException e) {
-            return ToolResult.failure(
-                    "SQL_EXECUTION_ERROR",
-                    "只读 SQL 执行失败，请检查 SQL 语法、字段名称和数据库访问权限。");
-        }
     }
 
     public AnalysisDataset executeForAnalysis(

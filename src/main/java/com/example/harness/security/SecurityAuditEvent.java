@@ -13,7 +13,8 @@ public record SecurityAuditEvent(
         String policyVersion,
         boolean authorized,
         Instant timestamp,
-        String errorCode) {
+        String errorCode,
+        SecurityAuditOutcome outcome) {
 
     public SecurityAuditEvent {
         principalId = normalize(principalId);
@@ -23,10 +24,41 @@ public record SecurityAuditEvent(
         policyVersion = normalize(policyVersion);
         Objects.requireNonNull(operationKind, "operationKind");
         Objects.requireNonNull(timestamp, "timestamp");
-        if (!authorized && (errorCode == null || errorCode.isBlank())) {
-            throw new IllegalArgumentException("拒绝事件必须包含稳定错误码");
+        Objects.requireNonNull(outcome, "outcome");
+        if (outcome == SecurityAuditOutcome.ALLOWED && !authorized) {
+            throw new IllegalArgumentException("允许事件必须表示授权成功");
         }
-        errorCode = authorized ? null : errorCode;
+        if (outcome == SecurityAuditOutcome.DENIED && authorized) {
+            throw new IllegalArgumentException("拒绝事件不能表示授权成功");
+        }
+        if (outcome != SecurityAuditOutcome.ALLOWED
+                && (errorCode == null || errorCode.isBlank())) {
+            throw new IllegalArgumentException("拒绝或执行失败事件必须包含稳定错误码");
+        }
+        errorCode = outcome == SecurityAuditOutcome.ALLOWED ? null : errorCode;
+    }
+
+    public SecurityAuditEvent(
+            String principalId,
+            String toolName,
+            String dataSourceId,
+            String requestId,
+            OperationKind operationKind,
+            String policyVersion,
+            boolean authorized,
+            Instant timestamp,
+            String errorCode) {
+        this(
+                principalId,
+                toolName,
+                dataSourceId,
+                requestId,
+                operationKind,
+                policyVersion,
+                authorized,
+                timestamp,
+                errorCode,
+                authorized ? SecurityAuditOutcome.ALLOWED : SecurityAuditOutcome.DENIED);
     }
 
     private static String normalize(String value) {

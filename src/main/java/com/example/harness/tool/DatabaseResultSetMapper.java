@@ -32,7 +32,7 @@ import java.util.Set;
 @Component
 public class DatabaseResultSetMapper {
 
-    static final int MAX_FIELD_LENGTH = 2_000;
+    public static final int MAX_FIELD_LENGTH = 2_000;
 
     private static final Set<Integer> NUMERIC_TYPES = Set.of(
             Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT,
@@ -53,7 +53,7 @@ public class DatabaseResultSetMapper {
         this(objectMapper, properties.getQuery().getMaxResultBytes());
     }
 
-    DatabaseResultSetMapper(ObjectMapper objectMapper, int maxResultBytes) {
+    public DatabaseResultSetMapper(ObjectMapper objectMapper, int maxResultBytes) {
         if (maxResultBytes <= 0) {
             throw new IllegalArgumentException("max-result-bytes 必须大于 0");
         }
@@ -61,7 +61,7 @@ public class DatabaseResultSetMapper {
         this.maxResultBytes = maxResultBytes;
     }
 
-    ObjectNode map(
+    public ObjectNode map(
             ResultSet resultSet,
             ObjectNode content,
             int maxRows,

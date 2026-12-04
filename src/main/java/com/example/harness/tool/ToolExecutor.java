@@ -107,10 +107,14 @@ public class ToolExecutor {
 
         securityAuditLogger.record(auditEvent(
                 context, toolName, operation, snapshot, true, null));
-        return executeRaw(toolCallId, toolName, rawArguments);
+        return executeRaw(context, toolCallId, toolName, rawArguments);
     }
 
-    private ToolResult executeRaw(String toolCallId, String toolName, String rawArguments) {
+    private ToolResult executeRaw(
+            SecurityContext context,
+            String toolCallId,
+            String toolName,
+            String rawArguments) {
         AgentTool tool = toolRegistry.find(toolName).orElse(null);
         if (tool == null) {
             return ToolResult.failure("UNKNOWN_TOOL", "不支持的工具：" + toolName);
@@ -123,7 +127,7 @@ public class ToolExecutor {
             return ToolResult.failure("INVALID_ARGUMENTS", "参数不是有效 JSON");
         }
 
-        return execute(tool, new ToolInvocation(toolCallId, toolName, arguments));
+        return execute(context, tool, new ToolInvocation(toolCallId, toolName, arguments));
     }
 
     public ToolResult execute(ToolInvocation invocation) {
@@ -246,14 +250,17 @@ public class ToolExecutor {
         return compact.length() <= 300 ? compact : compact.substring(0, 300) + "...";
     }
 
-    private ToolResult execute(AgentTool tool, ToolInvocation invocation) {
+    private ToolResult execute(
+            SecurityContext context,
+            AgentTool tool,
+            ToolInvocation invocation) {
         String validationError = validateArguments(tool.definition(), invocation.arguments());
         if (validationError != null) {
             return ToolResult.failure("INVALID_ARGUMENTS", validationError);
         }
 
         try {
-            ToolResult result = tool.execute(invocation);
+            ToolResult result = tool.execute(context, invocation);
             return result == null
                     ? ToolResult.failure("EXECUTION_ERROR", "工具没有返回执行结果")
                     : result;

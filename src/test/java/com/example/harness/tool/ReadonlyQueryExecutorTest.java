@@ -34,7 +34,6 @@ class ReadonlyQueryExecutorTest {
     private final ReadonlyQueryExecutor executor = new ReadonlyQueryExecutor(
             dataSource,
             validator,
-            new DatabaseResultSetMapper(objectMapper, 262_144),
             objectMapper);
 
     @Test

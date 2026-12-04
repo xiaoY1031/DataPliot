@@ -12,14 +12,20 @@ public class Slf4jSecurityAuditLogger implements SecurityAuditLogger {
 
     @Override
     public void record(SecurityAuditEvent event) {
-        if (event.authorized()) {
-            log.info("decision=ALLOW principal={} tool={} datasource={} requestId={} operation={} "
+        switch (event.outcome()) {
+            case ALLOWED -> log.info(
+                    "outcome=ALLOWED principal={} tool={} datasource={} requestId={} operation={} "
                             + "policyVersion={} timestamp={}",
                     event.principalId(), event.toolName(), event.dataSourceId(), event.requestId(),
                     event.operationKind(), event.policyVersion(), event.timestamp());
-        } else {
-            log.warn("decision=DENY principal={} tool={} datasource={} requestId={} operation={} "
+            case DENIED -> log.warn(
+                    "outcome=DENIED principal={} tool={} datasource={} requestId={} operation={} "
                             + "policyVersion={} errorCode={} timestamp={}",
+                    event.principalId(), event.toolName(), event.dataSourceId(), event.requestId(),
+                    event.operationKind(), event.policyVersion(), event.errorCode(), event.timestamp());
+            case EXECUTION_FAILED -> log.warn(
+                    "outcome=EXECUTION_FAILED principal={} tool={} datasource={} requestId={} "
+                            + "operation={} policyVersion={} errorCode={} timestamp={}",
                     event.principalId(), event.toolName(), event.dataSourceId(), event.requestId(),
                     event.operationKind(), event.policyVersion(), event.errorCode(), event.timestamp());
         }

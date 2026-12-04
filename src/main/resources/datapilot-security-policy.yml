@@ -52,7 +52,7 @@ authorizations:
   - principal: development-local
     tool: execute_readonly_sql
     datasource: default
-    operations: [TOOL_EXECUTE]
+    operations: [TOOL_EXECUTE, SQL_QUERY]
   - principal: development-local
     tool: run_python_analysis
     datasource: default

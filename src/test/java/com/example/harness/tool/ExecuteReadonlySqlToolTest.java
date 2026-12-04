@@ -1,5 +1,13 @@
 package com.example.harness.tool;
 
+import com.example.harness.security.AuthorizationDecision;
+import com.example.harness.security.PolicyEngine;
+import com.example.harness.security.PolicySnapshot;
+import com.example.harness.security.PolicyVersion;
+import com.example.harness.security.gateway.ConfiguredDataSourceRegistry;
+import com.example.harness.security.gateway.DefaultSecurityGateway;
+import com.example.harness.security.gateway.MySqlQueryExecutor;
+import com.example.harness.security.gateway.SecurityGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -41,7 +49,10 @@ class ExecuteReadonlySqlToolTest {
     private final Statement statement = mock(Statement.class);
     private final ResultSet resultSet = mock(ResultSet.class);
     private final ResultSetMetaData metadata = mock(ResultSetMetaData.class);
-    private final ExecuteReadonlySqlTool tool = new ExecuteReadonlySqlTool(dataSource, objectMapper);
+    private final ExecuteReadonlySqlTool tool = toolWithPolicy(
+            262_144,
+            Set.of(),
+            Set.of());
     private final ToolRegistry registry = new ToolRegistry(List.of(tool));
     private final ToolExecutor executor = executor(registry, objectMapper);
 
@@ -84,9 +95,9 @@ class ExecuteReadonlySqlToolTest {
         assertEquals("第一篇", content.path("rows").get(0).path("title").asText());
         assertTrue(content.path("rows").get(1).path("title").isNull());
         verify(connection).setReadOnly(true);
-        verify(statement).setQueryTimeout(ExecuteReadonlySqlTool.QUERY_TIMEOUT_SECONDS);
-        verify(statement).setMaxRows(ExecuteReadonlySqlTool.MAX_ROWS + 1);
-        verify(statement).setFetchSize(ExecuteReadonlySqlTool.MAX_ROWS + 1);
+        verify(statement).setQueryTimeout(10);
+        verify(statement).setMaxRows(101);
+        verify(statement).setFetchSize(101);
         verify(resultSet).close();
         verify(statement).close();
         verify(connection).close();
@@ -296,7 +307,7 @@ class ExecuteReadonlySqlToolTest {
                 new Column("optional_value", Types.VARCHAR, "VARCHAR"));
         when(resultSet.next()).thenReturn(true, false);
         when(resultSet.getCharacterStream(1)).thenReturn(
-                new StringReader("x".repeat(ExecuteReadonlySqlTool.MAX_TEXT_LENGTH + 10)));
+                new StringReader("x".repeat(DatabaseResultSetMapper.MAX_FIELD_LENGTH + 10)));
         when(resultSet.getBinaryStream(2)).thenReturn(new ByteArrayInputStream(new byte[]{1, 2, 3}));
         when(resultSet.getCharacterStream(3)).thenReturn(null);
 
@@ -359,7 +370,7 @@ class ExecuteReadonlySqlToolTest {
         AtomicInteger calls = new AtomicInteger();
         when(resultSet.next()).thenAnswer(invocation -> calls.getAndIncrement() < 101);
         when(resultSet.getCharacterStream(1)).thenReturn(
-                new StringReader("x".repeat(ExecuteReadonlySqlTool.MAX_TEXT_LENGTH + 20)));
+                new StringReader("x".repeat(DatabaseResultSetMapper.MAX_FIELD_LENGTH + 20)));
 
         ToolResult result = execute(limitedTool, "SELECT content FROM post");
 
@@ -391,7 +402,7 @@ class ExecuteReadonlySqlToolTest {
     @Test
     void rejectsDeniedSensitiveFieldsIncludingAliasesTableAliasesAndJoins() throws Exception {
         ExecuteReadonlySqlTool protectedTool = toolWithPolicy(
-                ExecuteReadonlySqlTool.DEFAULT_MAX_RESULT_BYTES,
+                262_144,
                 Set.of("password"),
                 Set.of());
 
@@ -409,7 +420,7 @@ class ExecuteReadonlySqlToolTest {
     @Test
     void protectsSensitiveFieldsThroughSubqueriesAndCtes() throws Exception {
         ExecuteReadonlySqlTool protectedTool = toolWithPolicy(
-                ExecuteReadonlySqlTool.DEFAULT_MAX_RESULT_BYTES,
+                262_144,
                 Set.of("password"),
                 Set.of());
 
@@ -429,7 +440,7 @@ class ExecuteReadonlySqlToolTest {
     @Test
     void permitsCountButRejectsAggregatesThatCanReturnSensitiveValues() throws Exception {
         ExecuteReadonlySqlTool protectedTool = toolWithPolicy(
-                ExecuteReadonlySqlTool.DEFAULT_MAX_RESULT_BYTES,
+                262_144,
                 Set.of("password"),
                 Set.of());
         prepareQuery();
@@ -447,7 +458,7 @@ class ExecuteReadonlySqlToolTest {
     @Test
     void masksConfirmedSourceColumnAndDenyWinsOnConfigurationConflict() throws Exception {
         ExecuteReadonlySqlTool maskingTool = toolWithPolicy(
-                ExecuteReadonlySqlTool.DEFAULT_MAX_RESULT_BYTES,
+                262_144,
                 Set.of(),
                 Set.of("phone"));
         prepareQuery();
@@ -462,7 +473,7 @@ class ExecuteReadonlySqlToolTest {
                 objectMapper.readTree(masked.content()).path("rows").get(0).path("contact").asText());
 
         ExecuteReadonlySqlTool conflictTool = toolWithPolicy(
-                ExecuteReadonlySqlTool.DEFAULT_MAX_RESULT_BYTES,
+                262_144,
                 Set.of("phone"),
                 Set.of("phone"));
         ToolResult conflict = execute(conflictTool, "SELECT phone FROM admin");
@@ -472,7 +483,7 @@ class ExecuteReadonlySqlToolTest {
     @Test
     void ordinaryNonSensitiveFieldsRemainUnaffected() throws Exception {
         ExecuteReadonlySqlTool protectedTool = toolWithPolicy(
-                ExecuteReadonlySqlTool.DEFAULT_MAX_RESULT_BYTES,
+                262_144,
                 Set.of("password"),
                 Set.of("phone"));
         prepareQuery();
@@ -504,7 +515,12 @@ class ExecuteReadonlySqlToolTest {
         when(failedDataSource.getConnection()).thenThrow(
                 new SQLException("jdbc:mysql://private password=secret"));
         ToolExecutor failedExecutor = executor(
-                new ToolRegistry(List.of(new ExecuteReadonlySqlTool(failedDataSource, objectMapper))),
+                new ToolRegistry(List.of(new ExecuteReadonlySqlTool(gateway(
+                        failedDataSource,
+                        SensitiveFieldPolicy.none(),
+                        new DatabaseResultSetMapper(
+                                objectMapper,
+                                262_144))))),
                 objectMapper);
         ToolResult connectionFailure = com.example.harness.security.SecurityTestSupport.execute(
                 failedExecutor,
@@ -560,11 +576,42 @@ class ExecuteReadonlySqlToolTest {
             int maxResultBytes,
             Set<String> denied,
             Set<String> masked) {
-        return new ExecuteReadonlySqlTool(
+        SensitiveFieldPolicy fieldPolicy = SensitiveFieldPolicy.of(denied, masked);
+        return new ExecuteReadonlySqlTool(gateway(
                 dataSource,
-                objectMapper,
-                SensitiveFieldPolicy.of(denied, masked),
-                new DatabaseResultSetMapper(objectMapper, maxResultBytes));
+                fieldPolicy,
+                new DatabaseResultSetMapper(objectMapper, maxResultBytes)));
+    }
+
+    private SecurityGateway gateway(
+            DataSource targetDataSource,
+            SensitiveFieldPolicy fieldPolicy,
+            DatabaseResultSetMapper resultSetMapper) {
+        PolicySnapshot snapshot = mock(PolicySnapshot.class);
+        when(snapshot.version()).thenReturn(new PolicyVersion("sql-tool-test"));
+        PolicyEngine policyEngine = new PolicyEngine() {
+            @Override
+            public PolicySnapshot acquireSnapshot() {
+                return snapshot;
+            }
+
+            @Override
+            public AuthorizationDecision authorizeDataSource(
+                    com.example.harness.security.SecurityContext context,
+                    PolicySnapshot currentSnapshot) {
+                return AuthorizationDecision.allow();
+            }
+        };
+        ConfiguredDataSourceRegistry registry = new ConfiguredDataSourceRegistry(
+                targetDataSource, "default");
+        ReadonlySqlValidator validator = new ReadonlySqlValidator(fieldPolicy);
+        return new DefaultSecurityGateway(
+                policyEngine,
+                (context, operation, currentSnapshot) -> AuthorizationDecision.allow(),
+                registry,
+                validator,
+                new MySqlQueryExecutor(registry, validator, resultSetMapper, objectMapper),
+                event -> { });
     }
 
     private boolean containsReason(JsonNode content, String reason) {
