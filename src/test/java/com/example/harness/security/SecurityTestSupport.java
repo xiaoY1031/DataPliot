@@ -83,6 +83,17 @@ public final class SecurityTestSupport {
         return executor.execute(context(toolName), toolCallId, toolName, rawArguments);
     }
 
+    public static PolicySnapshot snapshot(String... toolNames) {
+        Set<String> tools = Set.of(toolNames);
+        return new PolicySnapshot(
+                new PolicyVersion("test"),
+                Set.of(PRINCIPAL_ID),
+                tools,
+                Map.of(DATA_SOURCE_ID, PolicyAccess.ALLOW),
+                Set.of(),
+                Instant.now());
+    }
+
     private static PolicySnapshot snapshot(ToolRegistry registry) {
         Set<String> tools = registry.listDefinitions().stream()
                 .map(definition -> definition.name())

@@ -58,13 +58,13 @@ public final class MySqlQueryExecutor implements QueryExecutor {
             statement.setMaxRows(plan.maxRows() + 1);
             statement.setFetchSize(plan.maxRows() + 1);
             try (ResultSet resultSet = statement.executeQuery(plan.query().sql())) {
-                ObjectNode content = objectMapper.createObjectNode();
+                ObjectNode content = plan.resultSpec().createContent(objectMapper);
                 resultSetMapper.map(
                         resultSet,
                         content,
                         plan.maxRows(),
                         plan.query().maskedColumnIndexes(),
-                        "rowCount");
+                        plan.resultSpec().rowCountField());
                 return GatewayResult.success(new TabularResult(content.toString()));
             }
         } catch (QueryExecutionException e) {

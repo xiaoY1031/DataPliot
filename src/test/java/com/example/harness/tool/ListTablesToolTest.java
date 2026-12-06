@@ -31,7 +31,8 @@ class ListTablesToolTest {
     private final Connection connection = mock(Connection.class);
     private final DatabaseMetaData metadata = mock(DatabaseMetaData.class);
     private final ResultSet tables = mock(ResultSet.class);
-    private final ListTablesTool tool = new ListTablesTool(dataSource, objectMapper);
+    private final ListTablesTool tool = new ListTablesTool(
+            DatabaseGatewayTestSupport.gateway(dataSource, objectMapper));
     private final ToolRegistry registry = new ToolRegistry(List.of(tool));
     private final ToolExecutor executor = executor(registry, objectMapper);
 

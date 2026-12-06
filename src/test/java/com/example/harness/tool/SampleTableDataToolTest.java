@@ -8,7 +8,7 @@ import javax.sql.DataSource;
 import java.io.StringReader;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
-import java.sql.PreparedStatement;
+import java.sql.Statement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -42,7 +42,7 @@ class SampleTableDataToolTest {
     private final ResultSet tables = mock(ResultSet.class);
     private final ResultSet columns = mock(ResultSet.class);
     private final ResultSet primaryKeys = mock(ResultSet.class);
-    private final PreparedStatement statement = mock(PreparedStatement.class);
+    private final Statement statement = mock(Statement.class);
     private final ResultSet rows = mock(ResultSet.class);
     private final ResultSetMetaData rowMetadata = mock(ResultSetMetaData.class);
 
@@ -66,7 +66,7 @@ class SampleTableDataToolTest {
         SampleTableDataTool tool = tool(SensitiveFieldPolicy.none(), 262_144);
         prepareTable("tb_shop", "TABLE", "id", "name");
         preparePrimaryKeys("tb_shop", "id");
-        prepareQuery("SELECT `id`, `name` FROM `tb_shop` ORDER BY `id` LIMIT ?");
+        prepareQuery("SELECT `id`, `name` FROM `tb_shop` ORDER BY `id` LIMIT 5");
         defineRowColumns(
                 new Column("id", Types.BIGINT, "BIGINT"),
                 new Column("name", Types.VARCHAR, "VARCHAR"));
@@ -82,9 +82,8 @@ class SampleTableDataToolTest {
         assertEquals(5, content.path("sample_limit").asInt());
         assertEquals(2, content.path("returned_rows").asInt());
         assertEquals("店铺A", content.path("rows").get(0).path("name").asText());
-        verify(statement).setInt(1, 5);
         verify(statement).setQueryTimeout(5);
-        verify(statement).setMaxRows(5);
+        verify(statement).setMaxRows(6);
         verify(connection).setReadOnly(true);
     }
 
@@ -98,14 +97,14 @@ class SampleTableDataToolTest {
                     primaryKeys, statement, rows, rowMetadata);
             prepareTable("post", "TABLE", "id");
             preparePrimaryKeys("post", "id");
-            prepareQuery("SELECT `id` FROM `post` ORDER BY `id` LIMIT ?");
+            prepareQuery("SELECT `id` FROM `post` ORDER BY `id` LIMIT " + limit);
             defineRowColumns(new Column("id", Types.BIGINT, "BIGINT"));
             when(rows.next()).thenReturn(false);
             ToolResult result = com.example.harness.security.SecurityTestSupport.execute(
                     executor, "call", "sample_table_data",
                     "{\"table_name\":\"post\",\"limit\":" + limit + "}");
             assertTrue(result.success(), result.toString());
-            verify(statement).setInt(1, limit);
+            verify(statement).setMaxRows(limit + 1);
         }
 
         ToolResult zero = com.example.harness.security.SecurityTestSupport.execute(
@@ -157,7 +156,7 @@ class SampleTableDataToolTest {
         SampleTableDataTool tool = tool(SensitiveFieldPolicy.none(), 262_144);
         prepareTable("event_log", "TABLE", "tenant_id", "event_id");
         preparePrimaryKeys("event_log");
-        prepareQuery("SELECT `tenant_id`, `event_id` FROM `event_log` LIMIT ?");
+        prepareQuery("SELECT `tenant_id`, `event_id` FROM `event_log` LIMIT 5");
         defineRowColumns(
                 new Column("tenant_id", Types.BIGINT, "BIGINT"),
                 new Column("event_id", Types.BIGINT, "BIGINT"));
@@ -170,7 +169,7 @@ class SampleTableDataToolTest {
         preparePrimaryKeys("order_item", "line_no", "order_id");
         when(primaryKeys.getObject("KEY_SEQ")).thenReturn(2, 1);
         prepareQuery("SELECT `order_id`, `line_no` FROM `order_item` "
-                + "ORDER BY `order_id`, `line_no` LIMIT ?");
+                + "ORDER BY `order_id`, `line_no` LIMIT 5");
         defineRowColumns(
                 new Column("order_id", Types.BIGINT, "BIGINT"),
                 new Column("line_no", Types.INTEGER, "INT"));
@@ -185,7 +184,7 @@ class SampleTableDataToolTest {
         SampleTableDataTool tool = tool(policy, 262_144);
         prepareTable("admin", "TABLE", "id", "password", "phone", "name");
         preparePrimaryKeys("admin", "id");
-        prepareQuery("SELECT `id`, `phone`, `name` FROM `admin` ORDER BY `id` LIMIT ?");
+        prepareQuery("SELECT `id`, `phone`, `name` FROM `admin` ORDER BY `id` LIMIT 5");
         defineRowColumns(
                 new Column("id", Types.BIGINT, "BIGINT"),
                 new Column("phone", Types.VARCHAR, "VARCHAR"),
@@ -216,7 +215,7 @@ class SampleTableDataToolTest {
         ToolResult result = execute(tool, "{\"table_name\":\"credential\"}");
 
         assertEquals("NO_SAFE_COLUMNS", result.errorCode());
-        verify(connection, never()).prepareStatement(anyString());
+        verify(connection, never()).createStatement();
     }
 
     @Test
@@ -224,7 +223,7 @@ class SampleTableDataToolTest {
         SampleTableDataTool tool = tool(SensitiveFieldPolicy.none(), 230);
         prepareTable("post", "TABLE", "content");
         preparePrimaryKeys("post");
-        prepareQuery("SELECT `content` FROM `post` LIMIT ?");
+        prepareQuery("SELECT `content` FROM `post` LIMIT 5");
         defineRowColumns(new Column("content", Types.VARCHAR, "VARCHAR"));
         when(rows.next()).thenReturn(true, true);
         when(rows.getCharacterStream(1)).thenReturn(new StringReader("中".repeat(2500)));
@@ -247,8 +246,8 @@ class SampleTableDataToolTest {
         SampleTableDataTool tool = tool(SensitiveFieldPolicy.none(), 262_144);
         prepareTable("post", "TABLE", "id");
         preparePrimaryKeys("post", "id");
-        when(connection.prepareStatement(anyString())).thenReturn(statement);
-        when(statement.executeQuery()).thenThrow(
+        when(connection.createStatement()).thenReturn(statement);
+        when(statement.executeQuery(anyString())).thenThrow(
                 new SQLTimeoutException("jdbc:mysql://private password=secret"));
 
         ToolResult timeout = execute(tool, "{\"table_name\":\"post\"}");
@@ -258,10 +257,8 @@ class SampleTableDataToolTest {
         DataSource failed = mock(DataSource.class);
         when(failed.getConnection()).thenThrow(new SQLException("password=secret"));
         SampleTableDataTool failedTool = new SampleTableDataTool(
-                failed,
-                objectMapper,
-                SensitiveFieldPolicy.none(),
-                new DatabaseResultSetMapper(objectMapper, 262_144));
+                DatabaseGatewayTestSupport.gateway(
+                        failed, objectMapper, SensitiveFieldPolicy.none(), 262_144));
         ToolResult connectionFailure = execute(failedTool, "{\"table_name\":\"post\"}");
         assertEquals("DATABASE_CONNECTION_ERROR", connectionFailure.errorCode());
         assertFalse(connectionFailure.toModelContent().contains("secret"));
@@ -269,10 +266,8 @@ class SampleTableDataToolTest {
 
     private SampleTableDataTool tool(SensitiveFieldPolicy policy, int maxBytes) {
         return new SampleTableDataTool(
-                dataSource,
-                objectMapper,
-                policy,
-                new DatabaseResultSetMapper(objectMapper, maxBytes));
+                DatabaseGatewayTestSupport.gateway(
+                        dataSource, objectMapper, policy, maxBytes));
     }
 
     private ToolExecutor executor(SampleTableDataTool tool) {
@@ -333,8 +328,8 @@ class SampleTableDataToolTest {
     }
 
     private void prepareQuery(String expectedSql) throws SQLException {
-        when(connection.prepareStatement(expectedSql)).thenReturn(statement);
-        when(statement.executeQuery()).thenReturn(rows);
+        when(connection.createStatement()).thenReturn(statement);
+        when(statement.executeQuery(expectedSql)).thenReturn(rows);
         when(rows.getMetaData()).thenReturn(rowMetadata);
     }
 

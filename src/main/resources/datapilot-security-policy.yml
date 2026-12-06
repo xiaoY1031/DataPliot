@@ -36,19 +36,19 @@ authorizations:
   - principal: development-local
     tool: list_tables
     datasource: default
-    operations: [TOOL_EXECUTE]
+    operations: [TOOL_EXECUTE, METADATA_READ]
   - principal: development-local
     tool: describe_table
     datasource: default
-    operations: [TOOL_EXECUTE]
+    operations: [TOOL_EXECUTE, METADATA_READ]
   - principal: development-local
     tool: sample_table_data
     datasource: default
-    operations: [TOOL_EXECUTE]
+    operations: [TOOL_EXECUTE, SQL_QUERY]
   - principal: development-local
     tool: search_schema
     datasource: default
-    operations: [TOOL_EXECUTE]
+    operations: [TOOL_EXECUTE, METADATA_READ]
   - principal: development-local
     tool: execute_readonly_sql
     datasource: default

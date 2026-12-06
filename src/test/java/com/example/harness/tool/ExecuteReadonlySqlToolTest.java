@@ -7,6 +7,7 @@ import com.example.harness.security.PolicyVersion;
 import com.example.harness.security.gateway.ConfiguredDataSourceRegistry;
 import com.example.harness.security.gateway.DefaultSecurityGateway;
 import com.example.harness.security.gateway.MySqlQueryExecutor;
+import com.example.harness.security.gateway.JdbcMetadataExecutor;
 import com.example.harness.security.gateway.SecurityGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -611,6 +612,7 @@ class ExecuteReadonlySqlToolTest {
                 registry,
                 validator,
                 new MySqlQueryExecutor(registry, validator, resultSetMapper, objectMapper),
+                new JdbcMetadataExecutor(registry, objectMapper, fieldPolicy),
                 event -> { });
     }
 

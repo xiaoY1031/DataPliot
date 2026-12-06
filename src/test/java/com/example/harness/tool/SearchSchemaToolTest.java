@@ -36,7 +36,8 @@ class SearchSchemaToolTest {
     private final DatabaseMetaData metadata = mock(DatabaseMetaData.class);
     private final ResultSet tables = mock(ResultSet.class);
     private final ResultSet columns = mock(ResultSet.class);
-    private final SearchSchemaTool tool = new SearchSchemaTool(dataSource, objectMapper);
+    private final SearchSchemaTool tool = new SearchSchemaTool(
+            DatabaseGatewayTestSupport.gateway(dataSource, objectMapper));
     private final ToolRegistry registry = new ToolRegistry(List.of(tool));
     private final ToolExecutor executor = executor(registry, objectMapper);
 

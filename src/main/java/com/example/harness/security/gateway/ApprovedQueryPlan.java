@@ -11,12 +11,14 @@ final class ApprovedQueryPlan {
     private final ReadonlySqlValidator.ValidatedQuery query;
     private final int maxRows;
     private final int queryTimeoutSeconds;
+    private final QueryResultSpec resultSpec;
 
     ApprovedQueryPlan(
             String dataSourceId,
             ReadonlySqlValidator.ValidatedQuery query,
             int maxRows,
-            int queryTimeoutSeconds) {
+            int queryTimeoutSeconds,
+            QueryResultSpec resultSpec) {
         this.dataSourceId = Objects.requireNonNull(dataSourceId, "dataSourceId");
         this.query = Objects.requireNonNull(query, "query");
         if (maxRows <= 0 || queryTimeoutSeconds <= 0) {
@@ -24,6 +26,7 @@ final class ApprovedQueryPlan {
         }
         this.maxRows = maxRows;
         this.queryTimeoutSeconds = queryTimeoutSeconds;
+        this.resultSpec = Objects.requireNonNull(resultSpec, "resultSpec");
     }
 
     String dataSourceId() {
@@ -40,5 +43,9 @@ final class ApprovedQueryPlan {
 
     int queryTimeoutSeconds() {
         return queryTimeoutSeconds;
+    }
+
+    QueryResultSpec resultSpec() {
+        return resultSpec;
     }
 }

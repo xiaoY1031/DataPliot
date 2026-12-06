@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -206,6 +207,24 @@ class DefaultSecurityGatewayTest {
     }
 
     @Test
+    void metadataExecutorBoundaryAcceptsOnlyPackagePrivateApprovedPlans() {
+        List<Class<?>> parameterTypes = java.util.Arrays.stream(
+                        MetadataExecutor.class.getDeclaredMethods())
+                .map(method -> method.getParameterTypes()[0])
+                .toList();
+
+        assertEquals(Set.of(ApprovedMetadataPlan.class, ApprovedSamplePlan.class),
+                Set.copyOf(parameterTypes));
+        assertTrue(parameterTypes.stream()
+                .noneMatch(type -> Modifier.isPublic(type.getModifiers())));
+        assertTrue(java.util.Arrays.stream(MetadataExecutor.class.getDeclaredMethods())
+                .noneMatch(method -> java.util.Arrays.stream(method.getParameterTypes())
+                        .anyMatch(type -> type == String.class
+                                || type == DataSource.class
+                                || type == SecurityContext.class)));
+    }
+
+    @Test
     void dataSourceRegistryAcceptsOnlyConfiguredLogicalId() {
         DataSource dataSource = mock(DataSource.class);
         ConfiguredDataSourceRegistry registry = new ConfiguredDataSourceRegistry(
@@ -216,6 +235,217 @@ class DefaultSecurityGatewayTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new ConfiguredDataSourceRegistry(
                         dataSource, "jdbc:mysql://attacker/database"));
+    }
+
+    @Test
+    void metadataReadUsesSeparatePermissionAndApprovedExecutorPlan() {
+        AtomicInteger queries = new AtomicInteger();
+        AtomicInteger metadataReads = new AtomicInteger();
+        List<SecurityAuditEvent> events = new ArrayList<>();
+        MetadataExecutor metadataExecutor = new MetadataExecutor() {
+            @Override
+            public GatewayResult<MetadataResult> execute(ApprovedMetadataPlan plan) {
+                metadataReads.incrementAndGet();
+                assertEquals("default", plan.dataSourceId());
+                assertEquals(MetadataRequest.Type.LIST_TABLES, plan.request().type());
+                return GatewayResult.success(new MetadataResult("{\"tables\":[]}"));
+            }
+
+            @Override
+            public GatewayResult<SampleQueryPreparation> prepareSample(ApprovedSamplePlan plan) {
+                throw new AssertionError("不应准备样本查询");
+            }
+        };
+        DefaultSecurityGateway gateway = gateway(
+                (securityContext, operation, current) -> {
+                    assertEquals(OperationKind.METADATA_READ, operation);
+                    return AuthorizationDecision.allow();
+                },
+                allowPolicy(),
+                true,
+                plan -> {
+                    queries.incrementAndGet();
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                metadataExecutor,
+                events::add);
+
+        GatewayResult<MetadataResult> result = gateway.readMetadata(
+                SecurityTestSupport.context("list_tables"), MetadataRequest.listTables());
+
+        assertTrue(result.success());
+        assertEquals("{\"tables\":[]}", result.value().json());
+        assertEquals(1, metadataReads.get());
+        assertEquals(0, queries.get());
+        assertEquals(OperationKind.METADATA_READ, events.get(0).operationKind());
+        assertEquals(SecurityAuditOutcome.ALLOWED, events.get(0).outcome());
+    }
+
+    @Test
+    void metadataAuthorizationAndRegistryFailuresPreventDatabaseAccess() {
+        AtomicInteger executions = new AtomicInteger();
+        SecurityContext listContext = SecurityTestSupport.context("list_tables");
+        DefaultSecurityGateway denied = gateway(
+                (context, operation, current) -> AuthorizationDecision.deny(
+                        SecurityErrorCode.OPERATION_NOT_AUTHORIZED),
+                allowPolicy(),
+                true,
+                plan -> GatewayResult.success(new TabularResult("{}")),
+                metadataExecutor(executions),
+                event -> { });
+        DefaultSecurityGateway unknownDataSource = gateway(
+                (context, operation, current) -> AuthorizationDecision.allow(),
+                allowPolicy(),
+                false,
+                plan -> GatewayResult.success(new TabularResult("{}")),
+                metadataExecutor(executions),
+                event -> { });
+
+        assertEquals("SECURITY_OPERATION_NOT_AUTHORIZED", denied.readMetadata(
+                listContext, MetadataRequest.listTables()).errorCode());
+        assertEquals("SECURITY_DATASOURCE_UNKNOWN", unknownDataSource.readMetadata(
+                listContext, MetadataRequest.listTables()).errorCode());
+        assertEquals(0, executions.get());
+    }
+
+    @Test
+    void rejectsCrossToolAndCrossPermissionRequests() {
+        AtomicInteger executions = new AtomicInteger();
+        DefaultSecurityGateway gateway = gateway(
+                allowAuthorizer(),
+                allowPolicy(),
+                true,
+                plan -> {
+                    executions.incrementAndGet();
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                metadataExecutor(executions),
+                event -> { });
+
+        assertEquals("SECURITY_CONTEXT_MISMATCH", gateway.executeSql(
+                SecurityTestSupport.context("list_tables"),
+                new SqlQueryRequest("SELECT 1")).errorCode());
+        assertEquals("SECURITY_CONTEXT_MISMATCH", gateway.readMetadata(
+                SecurityTestSupport.context("execute_readonly_sql"),
+                MetadataRequest.listTables()).errorCode());
+        assertEquals("SECURITY_CONTEXT_MISMATCH", gateway.executeSql(
+                SecurityTestSupport.context("execute_readonly_sql"),
+                SqlQueryRequest.tableSample("post", 5)).errorCode());
+        assertEquals("SECURITY_CONTEXT_MISMATCH", gateway.executeSql(
+                SecurityTestSupport.context("sample_table_data"),
+                new SqlQueryRequest("SELECT 1")).errorCode());
+        assertEquals(0, executions.get());
+    }
+
+    @Test
+    void metadataAuditFailuresPreventExecutionAndSuppressFailedResult() {
+        AtomicInteger executions = new AtomicInteger();
+        DefaultSecurityGateway beforeGateway = gateway(
+                (context, operation, current) -> AuthorizationDecision.allow(),
+                allowPolicy(), true,
+                plan -> GatewayResult.success(new TabularResult("{}")),
+                metadataExecutor(executions),
+                event -> {
+                    throw new IllegalStateException("audit unavailable");
+                });
+
+        GatewayResult<MetadataResult> before = beforeGateway.readMetadata(
+                SecurityTestSupport.context("list_tables"), MetadataRequest.listTables());
+
+        assertEquals("SECURITY_AUDIT_UNAVAILABLE", before.errorCode());
+        assertEquals(0, executions.get());
+
+        AtomicInteger auditCalls = new AtomicInteger();
+        MetadataExecutor failedExecutor = new MetadataExecutor() {
+            @Override
+            public GatewayResult<MetadataResult> execute(ApprovedMetadataPlan plan) {
+                return GatewayResult.failure("DATABASE_METADATA_ERROR", "failed");
+            }
+
+            @Override
+            public GatewayResult<SampleQueryPreparation> prepareSample(ApprovedSamplePlan plan) {
+                throw new AssertionError("not used");
+            }
+        };
+        DefaultSecurityGateway afterGateway = gateway(
+                (context, operation, current) -> AuthorizationDecision.allow(),
+                allowPolicy(), true,
+                plan -> GatewayResult.success(new TabularResult("{}")),
+                failedExecutor,
+                event -> {
+                    if (auditCalls.incrementAndGet() == 2) {
+                        throw new IllegalStateException("audit unavailable");
+                    }
+                });
+
+        GatewayResult<MetadataResult> after = afterGateway.readMetadata(
+                SecurityTestSupport.context("list_tables"), MetadataRequest.listTables());
+
+        assertEquals("SECURITY_AUDIT_UNAVAILABLE", after.errorCode());
+        assertEquals(2, auditCalls.get());
+    }
+
+    @Test
+    void sampleRequestIsAstValidatedAndUsesGatewayControlledLimits() {
+        AtomicReference<ApprovedQueryPlan> approvedPlan = new AtomicReference<>();
+        MetadataExecutor metadataExecutor = new MetadataExecutor() {
+            @Override
+            public GatewayResult<MetadataResult> execute(ApprovedMetadataPlan plan) {
+                throw new AssertionError("not used");
+            }
+
+            @Override
+            public GatewayResult<SampleQueryPreparation> prepareSample(ApprovedSamplePlan plan) {
+                return GatewayResult.success(new SampleQueryPreparation(
+                        "post", "SELECT `id` FROM `post` LIMIT 3", 3, List.of("password")));
+            }
+        };
+        DefaultSecurityGateway gateway = gateway(
+                allowAuthorizer(), allowPolicy(), true,
+                plan -> {
+                    approvedPlan.set(plan);
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                metadataExecutor,
+                event -> { });
+
+        GatewayResult<TabularResult> result = gateway.executeSql(
+                SecurityTestSupport.context("sample_table_data"),
+                SqlQueryRequest.tableSample("post", 3));
+
+        assertTrue(result.success());
+        assertEquals(3, approvedPlan.get().maxRows());
+        assertEquals(5, approvedPlan.get().queryTimeoutSeconds());
+        assertEquals("returned_rows", approvedPlan.get().resultSpec().rowCountField());
+
+        MetadataExecutor unsafeMetadata = new MetadataExecutor() {
+            @Override
+            public GatewayResult<MetadataResult> execute(ApprovedMetadataPlan plan) {
+                throw new AssertionError("not used");
+            }
+
+            @Override
+            public GatewayResult<SampleQueryPreparation> prepareSample(ApprovedSamplePlan plan) {
+                return GatewayResult.success(new SampleQueryPreparation(
+                        "post", "DELETE FROM post", 3, List.of()));
+            }
+        };
+        AtomicInteger unsafeExecutions = new AtomicInteger();
+        DefaultSecurityGateway unsafeGateway = gateway(
+                allowAuthorizer(), allowPolicy(), true,
+                plan -> {
+                    unsafeExecutions.incrementAndGet();
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                unsafeMetadata,
+                event -> { });
+
+        GatewayResult<TabularResult> rejected = unsafeGateway.executeSql(
+                SecurityTestSupport.context("sample_table_data"),
+                SqlQueryRequest.tableSample("post", 3));
+
+        assertEquals("SQL_SAFETY_REJECTED", rejected.errorCode());
+        assertEquals(0, unsafeExecutions.get());
     }
 
     private Fixture fixture() {
@@ -261,6 +491,33 @@ class DefaultSecurityGatewayTest {
             boolean hasDataSource,
             QueryExecutor executor,
             com.example.harness.security.SecurityAuditLogger auditLogger) {
+        return gateway(
+                authorizer,
+                policyEngine,
+                hasDataSource,
+                executor,
+                new MetadataExecutor() {
+                    @Override
+                    public GatewayResult<MetadataResult> execute(ApprovedMetadataPlan plan) {
+                        return GatewayResult.success(new MetadataResult("{}"));
+                    }
+
+                    @Override
+                    public GatewayResult<SampleQueryPreparation> prepareSample(
+                            ApprovedSamplePlan plan) {
+                        return GatewayResult.failure("NOT_USED", "not used");
+                    }
+                },
+                auditLogger);
+    }
+
+    private DefaultSecurityGateway gateway(
+            ToolAuthorizer authorizer,
+            PolicyEngine policyEngine,
+            boolean hasDataSource,
+            QueryExecutor executor,
+            MetadataExecutor metadataExecutor,
+            com.example.harness.security.SecurityAuditLogger auditLogger) {
         DataSourceRegistry registry = dataSourceId -> hasDataSource;
         return new DefaultSecurityGateway(
                 policyEngine,
@@ -268,7 +525,28 @@ class DefaultSecurityGatewayTest {
                 registry,
                 new ReadonlySqlValidator(mock(SensitiveFieldPolicy.class)),
                 executor,
+                metadataExecutor,
                 auditLogger);
+    }
+
+    private MetadataExecutor metadataExecutor(AtomicInteger executions) {
+        return new MetadataExecutor() {
+            @Override
+            public GatewayResult<MetadataResult> execute(ApprovedMetadataPlan plan) {
+                executions.incrementAndGet();
+                return GatewayResult.success(new MetadataResult("{}"));
+            }
+
+            @Override
+            public GatewayResult<SampleQueryPreparation> prepareSample(ApprovedSamplePlan plan) {
+                executions.incrementAndGet();
+                return GatewayResult.success(new SampleQueryPreparation(
+                        plan.tableName(),
+                        "SELECT 1",
+                        plan.limit(),
+                        List.of()));
+            }
+        };
     }
 
     private ToolAuthorizer allowAuthorizer() {

@@ -40,7 +40,8 @@ class DescribeTableToolTest {
     private final ResultSet importedKeys = mock(ResultSet.class);
     private final ResultSet exportedKeys = mock(ResultSet.class);
     private final ResultSet indexes = mock(ResultSet.class);
-    private final DescribeTableTool tool = new DescribeTableTool(dataSource, objectMapper);
+    private final DescribeTableTool tool = new DescribeTableTool(
+            DatabaseGatewayTestSupport.gateway(dataSource, objectMapper));
     private final ToolRegistry registry = new ToolRegistry(List.of(tool));
     private final ToolExecutor executor = executor(registry, objectMapper);
 

@@ -8,4 +8,8 @@ public interface SecurityGateway {
     GatewayResult<TabularResult> executeSql(
             SecurityContext context,
             SqlQueryRequest request);
+
+    GatewayResult<MetadataResult> readMetadata(
+            SecurityContext context,
+            MetadataRequest request);
 }
