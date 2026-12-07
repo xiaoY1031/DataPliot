@@ -7,6 +7,8 @@ import com.example.harness.security.PolicySnapshot;
 import com.example.harness.security.SecurityAccessException;
 import com.example.harness.security.SecurityAuditEvent;
 import com.example.harness.security.SecurityAuditLogger;
+import com.example.harness.security.SecurityAuditOutcome;
+import com.example.harness.security.SecurityAuditStage;
 import com.example.harness.security.SecurityContext;
 import com.example.harness.security.SecurityErrorCode;
 import com.example.harness.security.ToolAuthorizer;
@@ -217,13 +219,16 @@ public class ToolExecutor {
                 context == null ? null : context.principal().id(),
                 requestedToolName,
                 context == null ? null : context.dataSourceId(),
+                context == null ? null : context.taskId(),
                 context == null ? null : context.requestId(),
+                SecurityAuditStage.TOOL_ENTRY,
                 operation,
                 snapshot == null ? null : snapshot.version().value(),
                 snapshot == null ? null : snapshot.snapshotId().value(),
                 authorized,
                 Instant.now(),
-                error == null ? null : error.code());
+                error == null ? null : error.code(),
+                authorized ? SecurityAuditOutcome.ALLOWED : SecurityAuditOutcome.DENIED);
     }
 
     private ToolResult executeLogged(

@@ -8,6 +8,7 @@ import com.example.harness.security.SecurityAccessException;
 import com.example.harness.security.SecurityAuditEvent;
 import com.example.harness.security.SecurityAuditLogger;
 import com.example.harness.security.SecurityAuditOutcome;
+import com.example.harness.security.SecurityAuditStage;
 import com.example.harness.security.SecurityContext;
 import com.example.harness.security.SecurityErrorCode;
 import com.example.harness.security.ToolAuthorizer;
@@ -590,7 +591,9 @@ public final class DefaultSecurityGateway implements SecurityGateway {
                 context == null ? null : context.principal().id(),
                 context == null ? expectedTool : context.toolName(),
                 context == null ? null : context.dataSourceId(),
+                context == null ? null : context.taskId(),
                 context == null ? null : context.requestId(),
+                SecurityAuditStage.GATEWAY_DATABASE,
                 operation,
                 snapshot == null ? null : snapshot.version().value(),
                 snapshot == null ? null : snapshot.snapshotId().value(),

@@ -6,6 +6,8 @@ import com.example.harness.security.OperationKind;
 import com.example.harness.security.PolicyAccess;
 import com.example.harness.security.PolicyEngine;
 import com.example.harness.security.PolicySnapshot;
+import com.example.harness.security.SecurityAuditEvent;
+import com.example.harness.security.SecurityAuditStage;
 import com.example.harness.security.SecurityContext;
 import com.example.harness.security.SecurityErrorCode;
 import com.example.harness.security.SecurityTestSupport;
@@ -46,6 +48,9 @@ class SecurityGatewayAuthorizationConsistencyTest {
         assertEquals("SECURITY_POLICY_DENIED", result.errorCode());
         assertEquals(2, fixture.policyAcquisitions());
         assertEquals(0, fixture.databaseExecutionCount());
+        assertEquals(SecurityAuditStage.TOOL_ENTRY, fixture.events().get(0).stage());
+        assertEquals(SecurityAuditStage.GATEWAY_DATABASE, fixture.events().get(1).stage());
+        assertEquals("race-task", fixture.events().get(1).taskId());
     }
 
     @Test
@@ -59,6 +64,8 @@ class SecurityGatewayAuthorizationConsistencyTest {
         assertEquals("SECURITY_POLICY_DENIED", result.errorCode());
         assertEquals(2, fixture.policyAcquisitions());
         assertEquals(0, fixture.databaseExecutionCount());
+        assertEquals(SecurityAuditStage.TOOL_ENTRY, fixture.events().get(0).stage());
+        assertEquals(SecurityAuditStage.GATEWAY_DATABASE, fixture.events().get(1).stage());
     }
 
     @Test
@@ -76,6 +83,12 @@ class SecurityGatewayAuthorizationConsistencyTest {
         assertEquals("gateway-v2", fixture.executedPolicyVersionValue());
         assertEquals(gatewaySnapshot.snapshotId(), fixture.executedSnapshotIdValue());
         assertNotEquals(entrySnapshot.snapshotId(), fixture.executedSnapshotIdValue());
+        assertEquals(List.of(SecurityAuditStage.TOOL_ENTRY, SecurityAuditStage.GATEWAY_DATABASE),
+                fixture.events().stream().map(SecurityAuditEvent::stage).toList());
+        assertTrue(fixture.events().stream()
+                .allMatch(event -> "race-task".equals(event.taskId())));
+        assertEquals(entrySnapshot.snapshotId().value(), fixture.events().get(0).snapshotId());
+        assertEquals(gatewaySnapshot.snapshotId().value(), fixture.events().get(1).snapshotId());
     }
 
     private RaceFixture fixture(
@@ -86,6 +99,7 @@ class SecurityGatewayAuthorizationConsistencyTest {
         AtomicInteger databaseExecutions = new AtomicInteger();
         AtomicReference<String> executedPolicyVersion = new AtomicReference<>();
         AtomicReference<SnapshotId> executedSnapshotId = new AtomicReference<>();
+        List<SecurityAuditEvent> events = new java.util.concurrent.CopyOnWriteArrayList<>();
         DefaultSecurityGateway gateway = new DefaultSecurityGateway(
                 policyEngine,
                 new ExactToolAuthorizer(),
@@ -110,7 +124,7 @@ class SecurityGatewayAuthorizationConsistencyTest {
                         return GatewayResult.failure("NOT_USED", "not used");
                     }
                 },
-                event -> { },
+                events::add,
                 new PythonAnalysisProperties(),
                 new ChartGenerationProperties());
         ToolExecutor toolExecutor = new ToolExecutor(
@@ -119,13 +133,14 @@ class SecurityGatewayAuthorizationConsistencyTest {
                 null,
                 policyEngine,
                 new ExactToolAuthorizer(),
-                event -> { });
+                events::add);
         return new RaceFixture(
                 toolExecutor,
                 policyEngine,
                 databaseExecutions,
                 executedPolicyVersion,
-                executedSnapshotId);
+                executedSnapshotId,
+                events);
     }
 
     private PolicySnapshot snapshot(String version, OperationKind... operations) {
@@ -165,11 +180,17 @@ class SecurityGatewayAuthorizationConsistencyTest {
             SequentialPolicyEngine policyEngine,
             AtomicInteger databaseExecutions,
             AtomicReference<String> executedPolicyVersion,
-            AtomicReference<SnapshotId> executedSnapshotId) {
+            AtomicReference<SnapshotId> executedSnapshotId,
+            List<SecurityAuditEvent> events) {
 
         private ToolResult execute() {
             return toolExecutor.execute(
-                    SecurityTestSupport.context(TOOL_NAME),
+                    new SecurityContext(
+                            SecurityTestSupport.principal(),
+                            TOOL_NAME,
+                            "default",
+                            "race-task",
+                            "race-request"),
                     "race-call",
                     TOOL_NAME,
                     "{\"sql\":\"SELECT 1\"}");

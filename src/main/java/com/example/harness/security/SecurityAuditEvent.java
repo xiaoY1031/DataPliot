@@ -8,7 +8,9 @@ public record SecurityAuditEvent(
         String principalId,
         String toolName,
         String dataSourceId,
+        String taskId,
         String requestId,
+        SecurityAuditStage stage,
         OperationKind operationKind,
         String policyVersion,
         String snapshotId,
@@ -21,9 +23,11 @@ public record SecurityAuditEvent(
         principalId = normalize(principalId);
         toolName = normalize(toolName);
         dataSourceId = normalize(dataSourceId);
+        taskId = normalize(taskId);
         requestId = normalize(requestId);
         policyVersion = normalize(policyVersion);
         snapshotId = normalize(snapshotId);
+        Objects.requireNonNull(stage, "stage");
         Objects.requireNonNull(operationKind, "operationKind");
         Objects.requireNonNull(timestamp, "timestamp");
         Objects.requireNonNull(outcome, "outcome");
@@ -44,6 +48,65 @@ public record SecurityAuditEvent(
             String principalId,
             String toolName,
             String dataSourceId,
+            String taskId,
+            String requestId,
+            SecurityAuditStage stage,
+            OperationKind operationKind,
+            String policyVersion,
+            String snapshotId,
+            boolean authorized,
+            Instant timestamp,
+            String errorCode) {
+        this(
+                principalId,
+                toolName,
+                dataSourceId,
+                taskId,
+                requestId,
+                stage,
+                operationKind,
+                policyVersion,
+                snapshotId,
+                authorized,
+                timestamp,
+                errorCode,
+                authorized ? SecurityAuditOutcome.ALLOWED : SecurityAuditOutcome.DENIED);
+    }
+
+    /** 兼容 Batch 4 之前可显式指定 outcome 的构造路径。 */
+    public SecurityAuditEvent(
+            String principalId,
+            String toolName,
+            String dataSourceId,
+            String requestId,
+            OperationKind operationKind,
+            String policyVersion,
+            String snapshotId,
+            boolean authorized,
+            Instant timestamp,
+            String errorCode,
+            SecurityAuditOutcome outcome) {
+        this(
+                principalId,
+                toolName,
+                dataSourceId,
+                null,
+                requestId,
+                SecurityAuditStage.UNKNOWN,
+                operationKind,
+                policyVersion,
+                snapshotId,
+                authorized,
+                timestamp,
+                errorCode,
+                outcome);
+    }
+
+    /** 兼容 Batch 4 之前按 authorized 推导 outcome 的构造路径。 */
+    public SecurityAuditEvent(
+            String principalId,
+            String toolName,
+            String dataSourceId,
             String requestId,
             OperationKind operationKind,
             String policyVersion,
@@ -55,7 +118,9 @@ public record SecurityAuditEvent(
                 principalId,
                 toolName,
                 dataSourceId,
+                null,
                 requestId,
+                SecurityAuditStage.UNKNOWN,
                 operationKind,
                 policyVersion,
                 snapshotId,

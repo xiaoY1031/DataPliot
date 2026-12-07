@@ -14,22 +14,26 @@ public class Slf4jSecurityAuditLogger implements SecurityAuditLogger {
     public void record(SecurityAuditEvent event) {
         switch (event.outcome()) {
             case ALLOWED -> log.info(
-                    "outcome=ALLOWED principal={} tool={} datasource={} requestId={} operation={} "
+                    "outcome=ALLOWED principal={} tool={} datasource={} taskId={} requestId={} "
+                            + "stage={} operation={} "
                             + "policyVersion={} snapshotId={} timestamp={}",
-                    event.principalId(), event.toolName(), event.dataSourceId(), event.requestId(),
-                    event.operationKind(), event.policyVersion(), event.snapshotId(), event.timestamp());
+                    event.principalId(), event.toolName(), event.dataSourceId(), event.taskId(),
+                    event.requestId(), event.stage(), event.operationKind(), event.policyVersion(),
+                    event.snapshotId(), event.timestamp());
             case DENIED -> log.warn(
-                    "outcome=DENIED principal={} tool={} datasource={} requestId={} operation={} "
+                    "outcome=DENIED principal={} tool={} datasource={} taskId={} requestId={} "
+                            + "stage={} operation={} "
                             + "policyVersion={} snapshotId={} errorCode={} timestamp={}",
-                    event.principalId(), event.toolName(), event.dataSourceId(), event.requestId(),
-                    event.operationKind(), event.policyVersion(), event.snapshotId(),
-                    event.errorCode(), event.timestamp());
+                    event.principalId(), event.toolName(), event.dataSourceId(), event.taskId(),
+                    event.requestId(), event.stage(), event.operationKind(), event.policyVersion(),
+                    event.snapshotId(), event.errorCode(), event.timestamp());
             case EXECUTION_FAILED -> log.warn(
-                    "outcome=EXECUTION_FAILED principal={} tool={} datasource={} requestId={} "
-                            + "operation={} policyVersion={} snapshotId={} errorCode={} timestamp={}",
-                    event.principalId(), event.toolName(), event.dataSourceId(), event.requestId(),
-                    event.operationKind(), event.policyVersion(), event.snapshotId(),
-                    event.errorCode(), event.timestamp());
+                    "outcome=EXECUTION_FAILED principal={} tool={} datasource={} taskId={} "
+                            + "requestId={} stage={} operation={} policyVersion={} snapshotId={} "
+                            + "errorCode={} timestamp={}",
+                    event.principalId(), event.toolName(), event.dataSourceId(), event.taskId(),
+                    event.requestId(), event.stage(), event.operationKind(), event.policyVersion(),
+                    event.snapshotId(), event.errorCode(), event.timestamp());
         }
     }
 

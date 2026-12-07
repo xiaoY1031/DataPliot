@@ -10,6 +10,7 @@ import com.example.harness.security.PolicyVersion;
 import com.example.harness.security.SecurityAccessException;
 import com.example.harness.security.SecurityAuditEvent;
 import com.example.harness.security.SecurityAuditOutcome;
+import com.example.harness.security.SecurityAuditStage;
 import com.example.harness.security.SecurityContext;
 import com.example.harness.security.SecurityErrorCode;
 import com.example.harness.security.SecurityTestSupport;
@@ -286,7 +287,9 @@ class DefaultSecurityGatewayTest {
         assertEquals(SecurityAuditOutcome.DENIED, dataSourceEvents.get(0).outcome());
         assertEquals("SECURITY_AUTHORIZATION_FAILED", dataSourceEvents.get(0).errorCode());
         assertEquals("gateway-test", dataSourceEvents.get(0).policyVersion());
+        assertEquals(context.taskId(), dataSourceEvents.get(0).taskId());
         assertEquals(context.requestId(), dataSourceEvents.get(0).requestId());
+        assertEquals(SecurityAuditStage.GATEWAY_DATABASE, dataSourceEvents.get(0).stage());
 
         List<SecurityAuditEvent> authorizerEvents = new ArrayList<>();
         DefaultSecurityGateway authorizerGateway = gateway(
@@ -309,6 +312,8 @@ class DefaultSecurityGatewayTest {
         assertEquals(0, executions.get());
         assertEquals("SECURITY_AUTHORIZATION_FAILED", authorizerEvents.get(0).errorCode());
         assertEquals(OperationKind.TOOL_EXECUTE, authorizerEvents.get(0).operationKind());
+        assertEquals(context.taskId(), authorizerEvents.get(0).taskId());
+        assertEquals(SecurityAuditStage.GATEWAY_DATABASE, authorizerEvents.get(0).stage());
     }
 
     @Test

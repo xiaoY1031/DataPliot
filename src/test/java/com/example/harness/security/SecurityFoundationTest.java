@@ -431,7 +431,9 @@ class SecurityFoundationTest {
         assertTrue(result.success());
         assertEquals(1, executions.get());
         assertEquals("allowed", events.get(0).principalId());
+        assertEquals("task-1", events.get(0).taskId());
         assertEquals("request-1", events.get(0).requestId());
+        assertEquals(SecurityAuditStage.TOOL_ENTRY, events.get(0).stage());
     }
 
     @Test
@@ -454,9 +456,13 @@ class SecurityFoundationTest {
         assertTrue(events.get(0).authorized());
         assertEquals("audit-v1", events.get(0).policyVersion());
         assertTrue(events.get(0).snapshotId().matches("sha256:[0-9a-f]{64}"));
+        assertEquals("task-1", events.get(0).taskId());
+        assertEquals(SecurityAuditStage.TOOL_ENTRY, events.get(0).stage());
         assertEquals(OperationKind.TOOL_EXECUTE, events.get(0).operationKind());
         assertFalse(events.get(1).authorized());
         assertEquals(events.get(0).snapshotId(), events.get(1).snapshotId());
+        assertEquals("task-1", events.get(1).taskId());
+        assertEquals(SecurityAuditStage.TOOL_ENTRY, events.get(1).stage());
         assertEquals(OperationKind.TOOL_EXECUTE, events.get(1).operationKind());
         assertEquals("SECURITY_PRINCIPAL_UNKNOWN", events.get(1).errorCode());
     }
