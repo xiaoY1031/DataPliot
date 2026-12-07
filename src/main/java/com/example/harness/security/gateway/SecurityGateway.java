@@ -9,6 +9,10 @@ public interface SecurityGateway {
             SecurityContext context,
             SqlQueryRequest request);
 
+    GatewayResult<AnalysisDataset> executeAnalysisSql(
+            SecurityContext context,
+            AnalysisQueryRequest request);
+
     GatewayResult<MetadataResult> readMetadata(
             SecurityContext context,
             MetadataRequest request);

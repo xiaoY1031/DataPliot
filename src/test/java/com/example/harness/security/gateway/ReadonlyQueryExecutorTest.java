@@ -1,5 +1,8 @@
-package com.example.harness.tool;
+package com.example.harness.security.gateway;
 
+import com.example.harness.tool.ReadonlySqlValidator;
+import com.example.harness.tool.DatabaseToolProperties;
+import com.example.harness.tool.SensitiveFieldPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -16,7 +19,6 @@ import java.sql.Types;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -30,9 +32,9 @@ class ReadonlyQueryExecutorTest {
     private final ResultSet resultSet = mock(ResultSet.class);
     private final ResultSetMetaData metadata = mock(ResultSetMetaData.class);
     private final ReadonlySqlValidator validator =
-            new ReadonlySqlValidator(SensitiveFieldPolicy.none());
+            new ReadonlySqlValidator(new SensitiveFieldPolicy(new DatabaseToolProperties()));
     private final ReadonlyQueryExecutor executor = new ReadonlyQueryExecutor(
-            dataSource,
+            new ConfiguredDataSourceRegistry(dataSource, "default"),
             validator,
             objectMapper);
 
@@ -43,7 +45,7 @@ class ReadonlyQueryExecutorTest {
         when(resultSet.next()).thenReturn(true, true, true);
         when(resultSet.getObject(1)).thenReturn(1L, 2L);
 
-        ReadonlyQueryExecutor.QueryExecutionException error = expectFailure(
+        GatewayResult<AnalysisDataset> error = execute(
                 "SELECT id FROM post ORDER BY id", 2, 4096);
 
         assertEquals("DATASET_LIMIT_EXCEEDED", error.errorCode());
@@ -59,7 +61,7 @@ class ReadonlyQueryExecutorTest {
         when(resultSet.getCharacterStream(1))
                 .thenReturn(new StringReader("中".repeat(300)));
 
-        ReadonlyQueryExecutor.QueryExecutionException error = expectFailure(
+        GatewayResult<AnalysisDataset> error = execute(
                 "SELECT content FROM post", 100, 256);
 
         assertEquals("DATASET_LIMIT_EXCEEDED", error.errorCode());
@@ -83,12 +85,12 @@ class ReadonlyQueryExecutorTest {
         when(resultSet.getObject(5)).thenReturn(Double.NaN);
         when(resultSet.getObject(6)).thenReturn(Float.POSITIVE_INFINITY);
 
-        ReadonlyQueryExecutor.AnalysisDataset dataset = executor.executeForAnalysis(
-                validator.validate("SELECT amount, created_at, optional_value, total, "
-                        + "score AS not_a_number, ratio AS infinity FROM post"),
-                10,
-                4096,
-                10);
+        GatewayResult<AnalysisDataset> result = execute(
+                "SELECT amount, created_at, optional_value, total, "
+                        + "score AS not_a_number, ratio AS infinity FROM post",
+                10, 4096);
+        assertTrue(result.success(), result.toString());
+        AnalysisDataset dataset = result.value();
 
         JsonNode json = objectMapper.readTree(dataset.json());
         JsonNode row = json.path("rows").get(0);
@@ -102,15 +104,15 @@ class ReadonlyQueryExecutorTest {
         assertEquals(1, dataset.rowCount());
     }
 
-    private ReadonlyQueryExecutor.QueryExecutionException expectFailure(
+    private GatewayResult<AnalysisDataset> execute(
             String sql, int maxRows, int maxBytes) throws Exception {
-        try {
-            executor.executeForAnalysis(validator.validate(sql), maxRows, maxBytes, 10);
-            fail("expected QueryExecutionException");
-            return null;
-        } catch (ReadonlyQueryExecutor.QueryExecutionException e) {
-            return e;
-        }
+        return executor.execute(new ApprovedAnalysisQueryPlan(
+                "default",
+                validator.validate(sql),
+                AnalysisQueryRequest.Purpose.PYTHON,
+                maxRows,
+                maxBytes,
+                10));
     }
 
     private void prepareQuery() throws Exception {

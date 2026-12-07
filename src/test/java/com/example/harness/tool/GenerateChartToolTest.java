@@ -1,5 +1,8 @@
 package com.example.harness.tool;
 
+import com.example.harness.security.gateway.AnalysisDataset;
+import com.example.harness.security.gateway.GatewayResult;
+import com.example.harness.security.gateway.SecurityGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -9,7 +12,6 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -18,7 +20,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static com.example.harness.security.SecurityTestSupport.execute;
@@ -27,15 +28,12 @@ import static com.example.harness.security.SecurityTestSupport.executor;
 class GenerateChartToolTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final ReadonlySqlValidator sqlValidator = mock(ReadonlySqlValidator.class);
-    private final ReadonlyQueryExecutor queryExecutor = mock(ReadonlyQueryExecutor.class);
+    private final SecurityGateway securityGateway = mock(SecurityGateway.class);
     private final ChartDataValidator dataValidator = mock(ChartDataValidator.class);
     private final ChartGenerationRunner chartRunner = mock(ChartGenerationRunner.class);
     private final ChartArtifactStore artifactStore = mock(ChartArtifactStore.class);
-    private final ChartGenerationProperties properties = new ChartGenerationProperties();
     private final GenerateChartTool tool = new GenerateChartTool(
-            sqlValidator, queryExecutor, dataValidator, chartRunner, artifactStore,
-            properties, objectMapper);
+            securityGateway, dataValidator, chartRunner, artifactStore, objectMapper);
     private final ToolExecutor executor = executor(
             new ToolRegistry(List.of(tool)), objectMapper);
 
@@ -56,17 +54,24 @@ class GenerateChartToolTest {
     }
 
     @Test
+    void failsClosedWithoutTrustedSecurityContext() {
+        ToolResult result = tool.execute(new ToolInvocation(
+                "direct", "generate_chart", objectMapper.createObjectNode()));
+
+        assertEquals("SECURITY_CONTEXT_REQUIRED", result.errorCode());
+        verify(securityGateway, never()).executeAnalysisSql(any(), any());
+    }
+
+    @Test
     void returnsArtifactMetadataAndSeparateTimings() throws Exception {
-        ReadonlySqlValidator.ValidatedQuery query = query(Set.of());
         byte[] dataset = dataset();
         ChartDataValidator.ValidatedChart validated = new ChartDataValidator.ValidatedChart(
                 new ChartDataValidator.ChartSpec(
                         "horizontal_bar", "各类店铺数量", "type_name",
                         "shop_count", "", "店铺类型", "店铺数（家）", 20),
                 2, 0);
-        when(sqlValidator.validate(any())).thenReturn(query);
-        when(queryExecutor.executeForAnalysis(any(), anyInt(), anyInt(), anyInt()))
-                .thenReturn(new ReadonlyQueryExecutor.AnalysisDataset(dataset, 2, 8));
+        when(securityGateway.executeAnalysisSql(any(), any()))
+                .thenReturn(GatewayResult.success(new AnalysisDataset(dataset, 2, 8)));
         when(dataValidator.validate(any(), any())).thenReturn(validated);
         when(chartRunner.run(any(), any())).thenReturn(
                 new ChartGenerationRunner.ChartRunResult(
@@ -94,27 +99,29 @@ class GenerateChartToolTest {
     }
 
     @Test
-    void refusesSensitiveProjectionBeforeDatabaseExecution() throws Exception {
-        when(sqlValidator.validate(any())).thenReturn(query(Set.of(0)));
+    void propagatesGatewaySensitiveProjectionRejection() throws Exception {
+        when(securityGateway.executeAnalysisSql(any(), any()))
+                .thenReturn(GatewayResult.failure(
+                        "SENSITIVE_FIELD_NOT_CHARTABLE", "敏感字段不可绘图"));
 
         ToolResult result = execute(
                 "SELECT phone FROM users", "bar", "手机号", "phone", "phone");
 
         assertFalse(result.success());
         assertEquals("SENSITIVE_FIELD_NOT_CHARTABLE", result.errorCode());
-        verify(queryExecutor, never()).executeForAnalysis(any(), anyInt(), anyInt(), anyInt());
+        verify(dataValidator, never()).validate(any(), any());
     }
 
     @Test
     void propagatesSqlAndChartValidationFailures() throws Exception {
-        when(sqlValidator.validate(any())).thenThrow(rejectedSql());
+        when(securityGateway.executeAnalysisSql(any(), any()))
+                .thenReturn(GatewayResult.failure("SQL_SAFETY_REJECTED", "拒绝"));
         assertEquals("SQL_SAFETY_REJECTED", execute(
                 "DELETE FROM shops", "bar", "x", "x", "y").errorCode());
 
-        reset(sqlValidator);
-        when(sqlValidator.validate(any())).thenReturn(query(Set.of()));
-        when(queryExecutor.executeForAnalysis(any(), anyInt(), anyInt(), anyInt()))
-                .thenReturn(new ReadonlyQueryExecutor.AnalysisDataset(dataset(), 2, 1));
+        org.mockito.Mockito.reset(securityGateway);
+        when(securityGateway.executeAnalysisSql(any(), any()))
+                .thenReturn(GatewayResult.success(new AnalysisDataset(dataset(), 2, 1)));
         when(dataValidator.validate(any(), any())).thenThrow(
                 new ChartDataValidator.ChartValidationException(
                         "CHART_DATA_NOT_AGGREGATED", "请先聚合"));
@@ -138,21 +145,6 @@ class GenerateChartToolTest {
 
         assertEquals("INVALID_ARGUMENTS", missing.errorCode());
         assertEquals("INVALID_ARGUMENTS", extra.errorCode());
-    }
-
-    private ReadonlySqlValidator.ValidatedQuery query(Set<Integer> maskedColumns) {
-        return new ReadonlySqlValidator.ValidatedQuery(
-                "SELECT 1", Set.of("shops"), maskedColumns);
-    }
-
-    private ReadonlySqlValidator.SqlValidationException rejectedSql() {
-        try {
-            new ReadonlySqlValidator(SensitiveFieldPolicy.none())
-                    .validate("DELETE FROM shops");
-            throw new AssertionError("expected SQL rejection");
-        } catch (ReadonlySqlValidator.SqlValidationException e) {
-            return e;
-        }
     }
 
     private byte[] dataset() {

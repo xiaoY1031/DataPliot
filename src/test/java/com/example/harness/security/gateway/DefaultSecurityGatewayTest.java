@@ -13,6 +13,9 @@ import com.example.harness.security.SecurityContext;
 import com.example.harness.security.SecurityErrorCode;
 import com.example.harness.security.SecurityTestSupport;
 import com.example.harness.security.ToolAuthorizer;
+import com.example.harness.tool.ChartGenerationProperties;
+import com.example.harness.tool.DatabaseToolProperties;
+import com.example.harness.tool.PythonAnalysisProperties;
 import com.example.harness.tool.ReadonlySqlValidator;
 import com.example.harness.tool.SensitiveFieldPolicy;
 import org.junit.jupiter.api.Test;
@@ -204,6 +207,156 @@ class DefaultSecurityGatewayTest {
                 .noneMatch(constructor -> Modifier.isPublic(constructor.getModifiers())));
         assertTrue(java.util.Arrays.stream(QueryExecutor.class.getDeclaredMethods())
                 .noneMatch(method -> Set.of(method.getParameterTypes()).contains(String.class)));
+    }
+
+    @Test
+    void analysisExecutorBoundaryAcceptsOnlyPackagePrivateApprovedPlan() throws Exception {
+        Method executeMethod = AnalysisQueryExecutor.class.getDeclaredMethods()[0];
+        Class<?> planType = executeMethod.getParameterTypes()[0];
+        Class<?> implementation = Class.forName(
+                "com.example.harness.security.gateway.ReadonlyQueryExecutor");
+
+        assertEquals(ApprovedAnalysisQueryPlan.class, planType);
+        assertFalse(Modifier.isPublic(planType.getModifiers()));
+        assertTrue(java.util.Arrays.stream(planType.getDeclaredConstructors())
+                .noneMatch(constructor -> Modifier.isPublic(constructor.getModifiers())));
+        assertTrue(java.util.Arrays.stream(AnalysisQueryExecutor.class.getDeclaredMethods())
+                .noneMatch(method -> java.util.Arrays.stream(method.getParameterTypes())
+                        .anyMatch(type -> type == String.class
+                                || type == DataSource.class
+                                || type == SecurityContext.class)));
+        assertFalse(Modifier.isPublic(implementation.getModifiers()));
+    }
+
+    @Test
+    void analysisQueriesUseGatewayAuthorizationValidationLimitsAndAudit() {
+        AtomicReference<ApprovedAnalysisQueryPlan> approvedPlan = new AtomicReference<>();
+        List<SecurityAuditEvent> events = new ArrayList<>();
+        PythonAnalysisProperties python = new PythonAnalysisProperties();
+        python.setMaxInputRows(321);
+        python.setMaxInputBytes(6543);
+        python.setQueryTimeoutSeconds(7);
+        AnalysisQueryExecutor analysisExecutor = plan -> {
+            approvedPlan.set(plan);
+            return GatewayResult.success(new AnalysisDataset(
+                    "{\"columns\":[],\"rows\":[],\"rowCount\":0}"
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    0,
+                    4));
+        };
+        DefaultSecurityGateway gateway = analysisGateway(
+                allowAuthorizer(),
+                new ReadonlySqlValidator(sensitivePolicy(Set.of(), Set.of())),
+                analysisExecutor,
+                events::add,
+                python,
+                new ChartGenerationProperties());
+
+        GatewayResult<AnalysisDataset> result = gateway.executeAnalysisSql(
+                SecurityTestSupport.context("run_python_analysis"),
+                AnalysisQueryRequest.forPython("SELECT amount FROM orders"));
+
+        assertTrue(result.success(), result.toString());
+        assertEquals("default", approvedPlan.get().dataSourceId());
+        assertEquals(321, approvedPlan.get().maxRows());
+        assertEquals(6543, approvedPlan.get().maxBytes());
+        assertEquals(7, approvedPlan.get().queryTimeoutSeconds());
+        assertEquals(AnalysisQueryRequest.Purpose.PYTHON, approvedPlan.get().purpose());
+        assertEquals(List.of(SecurityAuditOutcome.ALLOWED), events.stream()
+                .map(SecurityAuditEvent::outcome).toList());
+    }
+
+    @Test
+    void analysisQueriesFailClosedBeforeExecutor() {
+        AtomicInteger executions = new AtomicInteger();
+        AnalysisQueryExecutor analysisExecutor = plan -> {
+            executions.incrementAndGet();
+            return GatewayResult.success(new AnalysisDataset(new byte[]{'{', '}'}, 0, 0));
+        };
+        DefaultSecurityGateway gateway = analysisGateway(
+                allowAuthorizer(),
+                new ReadonlySqlValidator(sensitivePolicy(
+                        Set.of(), Set.of("phone"))),
+                analysisExecutor,
+                event -> { },
+                new PythonAnalysisProperties(),
+                new ChartGenerationProperties());
+
+        GatewayResult<AnalysisDataset> mismatch = gateway.executeAnalysisSql(
+                SecurityTestSupport.context("generate_chart"),
+                AnalysisQueryRequest.forPython("SELECT 1"));
+        GatewayResult<AnalysisDataset> invalidSql = gateway.executeAnalysisSql(
+                SecurityTestSupport.context("run_python_analysis"),
+                AnalysisQueryRequest.forPython("DELETE FROM users"));
+        GatewayResult<AnalysisDataset> sensitive = gateway.executeAnalysisSql(
+                SecurityTestSupport.context("run_python_analysis"),
+                AnalysisQueryRequest.forPython("SELECT phone FROM users"));
+        GatewayResult<AnalysisDataset> chartSensitive = gateway.executeAnalysisSql(
+                SecurityTestSupport.context("generate_chart"),
+                AnalysisQueryRequest.forChart("SELECT phone FROM users"));
+
+        DefaultSecurityGateway unauthorizedGateway = analysisGateway(
+                (securityContext, operation, current) -> AuthorizationDecision.deny(
+                        SecurityErrorCode.OPERATION_NOT_AUTHORIZED),
+                new ReadonlySqlValidator(sensitivePolicy(Set.of(), Set.of())),
+                analysisExecutor,
+                event -> { },
+                new PythonAnalysisProperties(),
+                new ChartGenerationProperties());
+        GatewayResult<AnalysisDataset> unauthorized = unauthorizedGateway.executeAnalysisSql(
+                SecurityTestSupport.context("run_python_analysis"),
+                AnalysisQueryRequest.forPython("SELECT 1"));
+
+        assertEquals("SECURITY_CONTEXT_MISMATCH", mismatch.errorCode());
+        assertEquals("SQL_SAFETY_REJECTED", invalidSql.errorCode());
+        assertEquals("SENSITIVE_FIELD_NOT_ANALYZABLE", sensitive.errorCode());
+        assertEquals("SENSITIVE_FIELD_NOT_CHARTABLE", chartSensitive.errorCode());
+        assertEquals("SECURITY_OPERATION_NOT_AUTHORIZED", unauthorized.errorCode());
+        assertEquals(0, executions.get());
+    }
+
+    @Test
+    void analysisAuditFailurePreventsExecutionAndSuppressesFailureResult() {
+        AtomicInteger executions = new AtomicInteger();
+        DefaultSecurityGateway before = analysisGateway(
+                allowAuthorizer(),
+                new ReadonlySqlValidator(sensitivePolicy(Set.of(), Set.of())),
+                plan -> {
+                    executions.incrementAndGet();
+                    return GatewayResult.success(new AnalysisDataset(new byte[]{'{', '}'}, 0, 0));
+                },
+                event -> {
+                    throw new IllegalStateException("audit unavailable");
+                },
+                new PythonAnalysisProperties(),
+                new ChartGenerationProperties());
+
+        GatewayResult<AnalysisDataset> notExecuted = before.executeAnalysisSql(
+                SecurityTestSupport.context("run_python_analysis"),
+                AnalysisQueryRequest.forPython("SELECT 1"));
+
+        assertEquals("SECURITY_AUDIT_UNAVAILABLE", notExecuted.errorCode());
+        assertEquals(0, executions.get());
+
+        AtomicInteger auditCalls = new AtomicInteger();
+        DefaultSecurityGateway after = analysisGateway(
+                allowAuthorizer(),
+                new ReadonlySqlValidator(sensitivePolicy(Set.of(), Set.of())),
+                plan -> GatewayResult.failure("QUERY_TIMEOUT", "timeout"),
+                event -> {
+                    if (auditCalls.incrementAndGet() == 2) {
+                        throw new IllegalStateException("audit unavailable");
+                    }
+                },
+                new PythonAnalysisProperties(),
+                new ChartGenerationProperties());
+
+        GatewayResult<AnalysisDataset> suppressed = after.executeAnalysisSql(
+                SecurityTestSupport.context("run_python_analysis"),
+                AnalysisQueryRequest.forPython("SELECT 1"));
+
+        assertEquals("SECURITY_AUDIT_UNAVAILABLE", suppressed.errorCode());
+        assertEquals(2, auditCalls.get());
     }
 
     @Test
@@ -525,8 +678,15 @@ class DefaultSecurityGatewayTest {
                 registry,
                 new ReadonlySqlValidator(mock(SensitiveFieldPolicy.class)),
                 executor,
+                plan -> GatewayResult.success(new AnalysisDataset(
+                        "{\"columns\":[],\"rows\":[],\"rowCount\":0}"
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        0,
+                        0)),
                 metadataExecutor,
-                auditLogger);
+                auditLogger,
+                new PythonAnalysisProperties(),
+                new ChartGenerationProperties());
     }
 
     private MetadataExecutor metadataExecutor(AtomicInteger executions) {
@@ -549,11 +709,52 @@ class DefaultSecurityGatewayTest {
         };
     }
 
+    private DefaultSecurityGateway analysisGateway(
+            ToolAuthorizer authorizer,
+            ReadonlySqlValidator validator,
+            AnalysisQueryExecutor analysisExecutor,
+            com.example.harness.security.SecurityAuditLogger auditLogger,
+            PythonAnalysisProperties pythonProperties,
+            ChartGenerationProperties chartProperties) {
+        DataSourceRegistry registry = dataSourceId -> true;
+        return new DefaultSecurityGateway(
+                allowPolicy(),
+                authorizer,
+                registry,
+                validator,
+                plan -> GatewayResult.success(new TabularResult("{}")),
+                analysisExecutor,
+                new MetadataExecutor() {
+                    @Override
+                    public GatewayResult<MetadataResult> execute(ApprovedMetadataPlan plan) {
+                        return GatewayResult.success(new MetadataResult("{}"));
+                    }
+
+                    @Override
+                    public GatewayResult<SampleQueryPreparation> prepareSample(
+                            ApprovedSamplePlan plan) {
+                        return GatewayResult.failure("NOT_USED", "not used");
+                    }
+                },
+                auditLogger,
+                pythonProperties,
+                chartProperties);
+    }
+
     private ToolAuthorizer allowAuthorizer() {
         return (securityContext, operation, current) -> {
             assertEquals(OperationKind.SQL_QUERY, operation);
             return AuthorizationDecision.allow();
         };
+    }
+
+    private SensitiveFieldPolicy sensitivePolicy(
+            Set<String> denied,
+            Set<String> masked) {
+        DatabaseToolProperties properties = new DatabaseToolProperties();
+        properties.getSensitiveFields().setDeny(List.copyOf(denied));
+        properties.getSensitiveFields().setMask(List.copyOf(masked));
+        return new SensitiveFieldPolicy(properties);
     }
 
     private PolicyEngine allowPolicy() {

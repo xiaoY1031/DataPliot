@@ -125,6 +125,27 @@ class SecurityFoundationTest {
     }
 
     @Test
+    void productionPolicySeparatelyAuthorizesAnalysisDatabaseReads() {
+        PolicySnapshot snapshot = new YamlPolicyEngine(
+                new DefaultResourceLoader(),
+                "classpath:datapilot-security-policy.yml")
+                .acquireSnapshot();
+
+        assertTrue(snapshot.allows(
+                "development-local", "run_python_analysis", "default",
+                OperationKind.TOOL_EXECUTE));
+        assertTrue(snapshot.allows(
+                "development-local", "run_python_analysis", "default",
+                OperationKind.SQL_QUERY));
+        assertTrue(snapshot.allows(
+                "development-local", "generate_chart", "default",
+                OperationKind.TOOL_EXECUTE));
+        assertTrue(snapshot.allows(
+                "development-local", "generate_chart", "default",
+                OperationKind.SQL_QUERY));
+    }
+
+    @Test
     void toolArgumentsCannotReplaceTrustedPrincipal() {
         AtomicInteger executions = new AtomicInteger();
         List<SecurityAuditEvent> events = new ArrayList<>();

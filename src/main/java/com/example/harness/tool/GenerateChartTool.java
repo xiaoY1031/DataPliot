@@ -1,5 +1,10 @@
 package com.example.harness.tool;
 
+import com.example.harness.security.SecurityContext;
+import com.example.harness.security.gateway.AnalysisDataset;
+import com.example.harness.security.gateway.AnalysisQueryRequest;
+import com.example.harness.security.gateway.GatewayResult;
+import com.example.harness.security.gateway.SecurityGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -33,28 +38,22 @@ public class GenerateChartTool implements AgentTool {
                     "required", List.of("sql", "chart_type", "title"),
                     "additionalProperties", false));
 
-    private final ReadonlySqlValidator sqlValidator;
-    private final ReadonlyQueryExecutor queryExecutor;
+    private final SecurityGateway securityGateway;
     private final ChartDataValidator dataValidator;
     private final ChartGenerationRunner chartRunner;
     private final ChartArtifactStore artifactStore;
-    private final ChartGenerationProperties properties;
     private final ObjectMapper objectMapper;
 
     public GenerateChartTool(
-            ReadonlySqlValidator sqlValidator,
-            ReadonlyQueryExecutor queryExecutor,
+            SecurityGateway securityGateway,
             ChartDataValidator dataValidator,
             ChartGenerationRunner chartRunner,
             ChartArtifactStore artifactStore,
-            ChartGenerationProperties properties,
             ObjectMapper objectMapper) {
-        this.sqlValidator = sqlValidator;
-        this.queryExecutor = queryExecutor;
+        this.securityGateway = securityGateway;
         this.dataValidator = dataValidator;
         this.chartRunner = chartRunner;
         this.artifactStore = artifactStore;
-        this.properties = properties;
         this.objectMapper = objectMapper;
     }
 
@@ -62,6 +61,11 @@ public class GenerateChartTool implements AgentTool {
 
     @Override
     public ToolResult execute(ToolInvocation invocation) {
+        return ToolResult.failure("SECURITY_CONTEXT_REQUIRED", "安全上下文不可用");
+    }
+
+    @Override
+    public ToolResult execute(SecurityContext context, ToolInvocation invocation) {
         long startedAt = System.nanoTime();
         JsonNode arguments = invocation.arguments();
         String sql = text(arguments, "sql");
@@ -72,15 +76,12 @@ public class GenerateChartTool implements AgentTool {
                 arguments.has("bins") ? arguments.path("bins").intValue() : null);
         try {
             chartRunner.verifyAvailable();
-            ReadonlySqlValidator.ValidatedQuery query = sqlValidator.validate(sql);
-            if (!query.maskedColumnIndexes().isEmpty()) {
-                return ToolResult.failure(
-                        "SENSITIVE_FIELD_NOT_CHARTABLE",
-                        "图表不能直接使用需脱敏字段，请移除这些字段或只查询安全的聚合结果。");
+            GatewayResult<AnalysisDataset> queryResult = securityGateway.executeAnalysisSql(
+                    context, AnalysisQueryRequest.forChart(sql));
+            if (!queryResult.success()) {
+                return ToolResult.failure(queryResult.errorCode(), queryResult.message());
             }
-            ReadonlyQueryExecutor.AnalysisDataset dataset = queryExecutor.executeForAnalysis(
-                    query, properties.getMaxInputRows(), properties.getMaxInputBytes(),
-                    properties.getQueryTimeoutSeconds());
+            AnalysisDataset dataset = queryResult.value();
             ChartDataValidator.ValidatedChart validated = dataValidator.validate(dataset.json(), spec);
             ChartGenerationRunner.ChartRunResult run = chartRunner.run(dataset.json(), validated);
             ChartArtifactStore.ChartArtifact artifact = artifactStore.save(
@@ -115,10 +116,6 @@ public class GenerateChartTool implements AgentTool {
             timing.put("totalToolMs", elapsedMillis(startedAt));
             return ToolResult.success(new String(
                     objectMapper.writeValueAsBytes(output), StandardCharsets.UTF_8));
-        } catch (ReadonlySqlValidator.SqlValidationException e) {
-            return ToolResult.failure(e.errorCode(), e.getMessage());
-        } catch (ReadonlyQueryExecutor.QueryExecutionException e) {
-            return ToolResult.failure(e.errorCode(), e.getMessage());
         } catch (ChartDataValidator.ChartValidationException e) {
             return ToolResult.failure(e.errorCode(), e.getMessage());
         } catch (ChartGenerationRunner.ChartGenerationException e) {

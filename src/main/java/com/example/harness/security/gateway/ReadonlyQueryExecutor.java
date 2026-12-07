@@ -1,5 +1,8 @@
-package com.example.harness.tool;
+package com.example.harness.security.gateway;
 
+import com.example.harness.security.SecurityErrorCode;
+import com.example.harness.tool.ReadonlySqlValidator;
+import com.example.harness.tool.SensitiveFieldPolicy;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,7 +16,6 @@ import java.io.InputStream;
 import java.io.Reader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
@@ -30,9 +32,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** 统一执行当前数据源中的只读查询，并为工具展示和 Python 输入提供不同溢出策略。 */
+/** Gateway 内部的分析查询执行器；不接受裸 SQL 或调用方自定义资源限制。 */
 @Component
-public class ReadonlyQueryExecutor {
+final class ReadonlyQueryExecutor implements AnalysisQueryExecutor {
 
     private static final Set<String> SYSTEM_DATABASES = Set.of(
             "information_schema", "mysql", "performance_schema", "sys");
@@ -47,56 +49,63 @@ public class ReadonlyQueryExecutor {
             Types.NCHAR, Types.NVARCHAR, Types.LONGNVARCHAR,
             Types.CLOB, Types.NCLOB, Types.SQLXML);
 
-    private final DataSource dataSource;
+    private final ConfiguredDataSourceRegistry dataSourceRegistry;
     private final ReadonlySqlValidator validator;
     private final ObjectMapper objectMapper;
 
-    public ReadonlyQueryExecutor(
-            DataSource dataSource,
+    ReadonlyQueryExecutor(
+            ConfiguredDataSourceRegistry dataSourceRegistry,
             ReadonlySqlValidator validator,
             ObjectMapper objectMapper) {
-        this.dataSource = dataSource;
+        this.dataSourceRegistry = dataSourceRegistry;
         this.validator = validator;
         this.objectMapper = objectMapper;
     }
 
-    public AnalysisDataset executeForAnalysis(
-            ReadonlySqlValidator.ValidatedQuery query,
-            int maxRows,
-            int maxBytes,
-            int queryTimeoutSeconds) throws QueryExecutionException {
-        if (maxRows <= 0 || maxBytes <= 0 || queryTimeoutSeconds <= 0) {
-            throw new IllegalArgumentException("查询限制必须大于 0");
+    @Override
+    public GatewayResult<AnalysisDataset> execute(ApprovedAnalysisQueryPlan plan) {
+        if (plan == null) {
+            return GatewayResult.failure(
+                    "SECURITY_GATEWAY_INVALID_PLAN", "数据库查询未通过安全批准");
+        }
+        DataSource dataSource = dataSourceRegistry.resolve(plan.dataSourceId());
+        if (dataSource == null) {
+            return GatewayResult.failure(
+                    SecurityErrorCode.DATASOURCE_UNKNOWN.code(),
+                    SecurityErrorCode.DATASOURCE_UNKNOWN.publicMessage());
         }
         long startedAt = System.nanoTime();
-        try (Connection connection = openValidatedConnection(query);
+        try (Connection connection = openValidatedConnection(dataSource, plan.query());
              Statement statement = connection.createStatement()) {
-            configureStatement(statement, maxRows, queryTimeoutSeconds);
-            try (ResultSet resultSet = statement.executeQuery(query.sql())) {
+            configureStatement(statement, plan.maxRows(), plan.queryTimeoutSeconds());
+            try (ResultSet resultSet = statement.executeQuery(plan.query().sql())) {
                 byte[] payload = serializeAnalysisDataset(
-                        resultSet, maxRows, maxBytes, query.maskedColumnIndexes());
-                return new AnalysisDataset(
+                        resultSet,
+                        plan.maxRows(),
+                        plan.maxBytes(),
+                        plan.query().maskedColumnIndexes());
+                return GatewayResult.success(new AnalysisDataset(
                         payload,
                         readRowCount(payload),
-                        elapsedMillis(startedAt));
+                        elapsedMillis(startedAt)));
             }
         } catch (QueryExecutionException e) {
-            throw e;
+            return GatewayResult.failure(e.errorCode(), e.getMessage());
         } catch (SQLException e) {
-            ToolResult failure = databaseFailure(e, queryTimeoutSeconds);
-            throw new QueryExecutionException(failure.errorCode(), failure.content());
+            return databaseFailure(e, plan.queryTimeoutSeconds());
         } catch (IOException e) {
-            throw new QueryExecutionException(
+            return GatewayResult.failure(
                     "SQL_EXECUTION_ERROR",
                     "数据库结果无法转换为 Python 分析输入。");
         } catch (RuntimeException e) {
-            throw new QueryExecutionException(
+            return GatewayResult.failure(
                     "SQL_EXECUTION_ERROR",
                     "只读 SQL 执行失败，请检查 SQL 语法、字段名称和数据库访问权限。");
         }
     }
 
     private Connection openValidatedConnection(
+            DataSource dataSource,
             ReadonlySqlValidator.ValidatedQuery query) throws QueryExecutionException {
         Connection connection;
         try {
@@ -372,18 +381,20 @@ public class ReadonlyQueryExecutor {
         }
     }
 
-    private ToolResult databaseFailure(SQLException exception, int timeoutSeconds) {
+    private GatewayResult<AnalysisDataset> databaseFailure(
+            SQLException exception,
+            int timeoutSeconds) {
         if (isTimeout(exception)) {
-            return ToolResult.failure(
+            return GatewayResult.failure(
                     "QUERY_TIMEOUT",
                     "查询执行超过 " + timeoutSeconds + " 秒，已终止。");
         }
         if (exception.getSQLState() != null && exception.getSQLState().startsWith("42")) {
-            return ToolResult.failure(
+            return GatewayResult.failure(
                     "SQL_SYNTAX_ERROR",
                     "SQL 语法、表名或字段名无效，请根据数据库结构修正查询。");
         }
-        return ToolResult.failure(
+        return GatewayResult.failure(
                 "SQL_EXECUTION_ERROR",
                 "只读 SQL 执行失败，请检查 SQL 语法、字段名称和数据库访问权限。");
     }
@@ -408,30 +419,15 @@ public class ReadonlyQueryExecutor {
         return (System.nanoTime() - startedAt) / 1_000_000;
     }
 
-    public record AnalysisDataset(byte[] json, int rowCount, long queryMs) {
-        public AnalysisDataset {
-            json = json.clone();
-        }
-
-        @Override
-        public byte[] json() {
-            return json.clone();
-        }
-
-        public String jsonText() {
-            return new String(json, StandardCharsets.UTF_8);
-        }
-    }
-
-    public static class QueryExecutionException extends Exception {
+    private static final class QueryExecutionException extends Exception {
         private final String errorCode;
 
-        public QueryExecutionException(String errorCode, String message) {
+        private QueryExecutionException(String errorCode, String message) {
             super(message);
             this.errorCode = errorCode;
         }
 
-        public String errorCode() {
+        private String errorCode() {
             return errorCode;
         }
     }

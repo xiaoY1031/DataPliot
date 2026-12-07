@@ -3,6 +3,8 @@ package com.example.harness.tool;
 import com.example.harness.security.SecurityContext;
 import com.example.harness.security.SecurityTestSupport;
 import com.example.harness.security.gateway.GatewayResult;
+import com.example.harness.security.gateway.AnalysisDataset;
+import com.example.harness.security.gateway.AnalysisQueryRequest;
 import com.example.harness.security.gateway.MetadataRequest;
 import com.example.harness.security.gateway.MetadataResult;
 import com.example.harness.security.gateway.SecurityGateway;
@@ -31,14 +33,22 @@ class DatabaseToolGatewayArchitectureTest {
             SearchSchemaTool.class,
             SampleTableDataTool.class);
 
+    private static final List<Class<?>> ALL_DATABASE_TOOLS = List.of(
+            ListTablesTool.class,
+            DescribeTableTool.class,
+            SearchSchemaTool.class,
+            SampleTableDataTool.class,
+            ExecuteReadonlySqlTool.class,
+            RunPythonAnalysisTool.class,
+            GenerateChartTool.class);
+
     @Test
     void migratedToolsHoldOnlySecurityGatewayAsRuntimeDependency() {
         Set<Class<?>> forbidden = Set.of(
                 DataSource.class,
                 Connection.class,
                 DatabaseMetaData.class,
-                ReadonlySqlValidator.class,
-                ReadonlyQueryExecutor.class);
+                ReadonlySqlValidator.class);
 
         for (Class<?> toolClass : MIGRATED_TOOLS) {
             List<Field> runtimeFields = java.util.Arrays.stream(toolClass.getDeclaredFields())
@@ -52,6 +62,29 @@ class DatabaseToolGatewayArchitectureTest {
                             new Class<?>[]{SecurityGateway.class})));
             assertFalse(runtimeFields.stream().anyMatch(field -> forbidden.contains(field.getType())));
         }
+    }
+
+    @Test
+    void noDatabaseToolCanInjectJdbcOrLegacyQueryExecutor() {
+        for (Class<?> toolClass : ALL_DATABASE_TOOLS) {
+            List<Class<?>> dependencyTypes = java.util.Arrays.stream(
+                            toolClass.getDeclaredConstructors())
+                    .flatMap(constructor -> java.util.Arrays.stream(
+                            constructor.getParameterTypes()))
+                    .toList();
+            assertFalse(dependencyTypes.stream().anyMatch(type ->
+                            type == DataSource.class
+                                    || type == Connection.class
+                                    || type == DatabaseMetaData.class
+                                    || type == ReadonlySqlValidator.class
+                                    || type.getSimpleName().equals("ReadonlyQueryExecutor")),
+                    toolClass.getSimpleName());
+        }
+
+        assertTrue(java.util.Arrays.stream(RunPythonAnalysisTool.class.getDeclaredFields())
+                .anyMatch(field -> field.getType() == SecurityGateway.class));
+        assertTrue(java.util.Arrays.stream(GenerateChartTool.class.getDeclaredFields())
+                .anyMatch(field -> field.getType() == SecurityGateway.class));
     }
 
     @Test
@@ -118,6 +151,17 @@ class DatabaseToolGatewayArchitectureTest {
                 SqlQueryRequest request) {
             sqlRequest.set(request);
             return GatewayResult.success(new TabularResult("{}"));
+        }
+
+        @Override
+        public GatewayResult<AnalysisDataset> executeAnalysisSql(
+                SecurityContext context,
+                AnalysisQueryRequest request) {
+            return GatewayResult.success(new AnalysisDataset(
+                    "{\"columns\":[],\"rows\":[],\"rowCount\":0}"
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    0,
+                    0));
         }
 
         @Override

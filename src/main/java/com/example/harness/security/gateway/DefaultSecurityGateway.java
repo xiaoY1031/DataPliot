@@ -11,6 +11,8 @@ import com.example.harness.security.SecurityAuditOutcome;
 import com.example.harness.security.SecurityContext;
 import com.example.harness.security.SecurityErrorCode;
 import com.example.harness.security.ToolAuthorizer;
+import com.example.harness.tool.ChartGenerationProperties;
+import com.example.harness.tool.PythonAnalysisProperties;
 import com.example.harness.tool.ReadonlySqlValidator;
 import org.springframework.stereotype.Component;
 
@@ -35,8 +37,11 @@ public final class DefaultSecurityGateway implements SecurityGateway {
     private final DataSourceRegistry dataSourceRegistry;
     private final ReadonlySqlValidator sqlValidator;
     private final QueryExecutor queryExecutor;
+    private final AnalysisQueryExecutor analysisQueryExecutor;
     private final MetadataExecutor metadataExecutor;
     private final SecurityAuditLogger auditLogger;
+    private final PythonAnalysisProperties pythonProperties;
+    private final ChartGenerationProperties chartProperties;
 
     public DefaultSecurityGateway(
             PolicyEngine policyEngine,
@@ -44,15 +49,21 @@ public final class DefaultSecurityGateway implements SecurityGateway {
             DataSourceRegistry dataSourceRegistry,
             ReadonlySqlValidator sqlValidator,
             QueryExecutor queryExecutor,
+            AnalysisQueryExecutor analysisQueryExecutor,
             MetadataExecutor metadataExecutor,
-            SecurityAuditLogger auditLogger) {
+            SecurityAuditLogger auditLogger,
+            PythonAnalysisProperties pythonProperties,
+            ChartGenerationProperties chartProperties) {
         this.policyEngine = policyEngine;
         this.toolAuthorizer = toolAuthorizer;
         this.dataSourceRegistry = dataSourceRegistry;
         this.sqlValidator = sqlValidator;
         this.queryExecutor = queryExecutor;
+        this.analysisQueryExecutor = analysisQueryExecutor;
         this.metadataExecutor = metadataExecutor;
         this.auditLogger = auditLogger;
+        this.pythonProperties = pythonProperties;
+        this.chartProperties = chartProperties;
     }
 
     @Override
@@ -79,6 +90,72 @@ public final class DefaultSecurityGateway implements SecurityGateway {
             return executeSample(context, snapshot, operation, request);
         }
         return executeAdHocSql(context, snapshot, operation, request);
+    }
+
+    @Override
+    public GatewayResult<AnalysisDataset> executeAnalysisSql(
+            SecurityContext context,
+            AnalysisQueryRequest request) {
+        OperationKind operation = OperationKind.SQL_QUERY;
+        String expectedTool = request == null
+                ? context == null ? "analysis_query" : context.toolName()
+                : request.expectedToolName();
+        GatewayResult<PolicySnapshot> authorization = authorize(
+                context, expectedTool, operation);
+        if (!authorization.success()) {
+            return copyFailure(authorization);
+        }
+        PolicySnapshot snapshot = authorization.value();
+        if (request == null) {
+            return deny(
+                    context, expectedTool, snapshot, operation,
+                    "INVALID_ANALYSIS_QUERY_REQUEST",
+                    "分析查询请求无效");
+        }
+
+        ReadonlySqlValidator.ValidatedQuery validatedQuery;
+        try {
+            validatedQuery = sqlValidator.validate(request.sql());
+        } catch (ReadonlySqlValidator.SqlValidationException e) {
+            return deny(
+                    context, expectedTool, snapshot, operation,
+                    e.errorCode(), e.getMessage());
+        } catch (RuntimeException e) {
+            return deny(
+                    context, expectedTool, snapshot, operation,
+                    "SQL_PARSE_ERROR", "无法明确验证 SQL 安全性");
+        }
+        if (!validatedQuery.maskedColumnIndexes().isEmpty()) {
+            return deny(
+                    context, expectedTool, snapshot, operation,
+                    request.purpose().sensitiveFieldErrorCode(),
+                    request.purpose().sensitiveFieldMessage());
+        }
+
+        ApprovedAnalysisQueryPlan plan;
+        try {
+            plan = approvedAnalysisPlan(context, request, validatedQuery);
+        } catch (RuntimeException e) {
+            return deny(
+                    context, expectedTool, snapshot, operation,
+                    "ANALYSIS_QUERY_CONFIGURATION_INVALID",
+                    "分析查询资源限制配置无效");
+        }
+        if (!record(auditEvent(
+                context, expectedTool, snapshot, operation,
+                true, null, SecurityAuditOutcome.ALLOWED))) {
+            return auditUnavailable();
+        }
+
+        GatewayResult<AnalysisDataset> result;
+        try {
+            result = analysisQueryExecutor.execute(plan);
+        } catch (RuntimeException e) {
+            result = GatewayResult.failure(
+                    "SQL_EXECUTION_ERROR",
+                    "只读 SQL 执行失败，请检查 SQL 语法、字段名称和数据库访问权限。");
+        }
+        return finishExecution(context, expectedTool, snapshot, operation, result);
     }
 
     @Override
@@ -145,6 +222,28 @@ public final class DefaultSecurityGateway implements SecurityGateway {
                 QUERY_TIMEOUT_SECONDS,
                 QueryResultSpec.standard());
         return executePlan(context, EXECUTE_SQL_TOOL, snapshot, operation, plan, false);
+    }
+
+    private ApprovedAnalysisQueryPlan approvedAnalysisPlan(
+            SecurityContext context,
+            AnalysisQueryRequest request,
+            ReadonlySqlValidator.ValidatedQuery validatedQuery) {
+        if (request.purpose() == AnalysisQueryRequest.Purpose.PYTHON) {
+            return new ApprovedAnalysisQueryPlan(
+                    context.dataSourceId(),
+                    validatedQuery,
+                    request.purpose(),
+                    pythonProperties.getMaxInputRows(),
+                    pythonProperties.getMaxInputBytes(),
+                    pythonProperties.getQueryTimeoutSeconds());
+        }
+        return new ApprovedAnalysisQueryPlan(
+                context.dataSourceId(),
+                validatedQuery,
+                request.purpose(),
+                chartProperties.getMaxInputRows(),
+                chartProperties.getMaxInputBytes(),
+                chartProperties.getQueryTimeoutSeconds());
     }
 
     private GatewayResult<TabularResult> executeSample(

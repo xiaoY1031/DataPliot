@@ -8,6 +8,7 @@ import com.example.harness.security.gateway.DefaultSecurityGateway;
 import com.example.harness.security.gateway.JdbcMetadataExecutor;
 import com.example.harness.security.gateway.MySqlQueryExecutor;
 import com.example.harness.security.gateway.SecurityGateway;
+import com.example.harness.security.gateway.TestAnalysisExecutors;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import javax.sql.DataSource;
@@ -52,7 +53,10 @@ final class DatabaseGatewayTestSupport {
                 registry,
                 validator,
                 new MySqlQueryExecutor(registry, validator, mapper, objectMapper),
+                TestAnalysisExecutors.empty(),
                 new JdbcMetadataExecutor(registry, objectMapper, sensitiveFieldPolicy),
-                event -> { });
+                event -> { },
+                new PythonAnalysisProperties(),
+                new ChartGenerationProperties());
     }
 }

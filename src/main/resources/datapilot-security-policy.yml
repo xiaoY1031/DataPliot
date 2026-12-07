@@ -56,8 +56,8 @@ authorizations:
   - principal: development-local
     tool: run_python_analysis
     datasource: default
-    operations: [TOOL_EXECUTE]
+    operations: [TOOL_EXECUTE, SQL_QUERY]
   - principal: development-local
     tool: generate_chart
     datasource: default
-    operations: [TOOL_EXECUTE]
+    operations: [TOOL_EXECUTE, SQL_QUERY]

@@ -1,5 +1,8 @@
 package com.example.harness.tool;
 
+import com.example.harness.security.gateway.AnalysisDataset;
+import com.example.harness.security.gateway.GatewayResult;
+import com.example.harness.security.gateway.SecurityGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -12,7 +15,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -24,12 +26,11 @@ import static com.example.harness.security.SecurityTestSupport.executor;
 class RunPythonAnalysisToolTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final ReadonlySqlValidator validator = mock(ReadonlySqlValidator.class);
-    private final ReadonlyQueryExecutor queryExecutor = mock(ReadonlyQueryExecutor.class);
+    private final SecurityGateway securityGateway = mock(SecurityGateway.class);
     private final PythonAnalysisRunner runner = mock(PythonAnalysisRunner.class);
     private final PythonAnalysisProperties properties = new PythonAnalysisProperties();
     private final RunPythonAnalysisTool tool = new RunPythonAnalysisTool(
-            validator, queryExecutor, runner, properties, objectMapper);
+            securityGateway, runner, properties, objectMapper);
     private final ToolExecutor executor = executor(
             new ToolRegistry(List.of(tool)), objectMapper);
 
@@ -47,17 +48,23 @@ class RunPythonAnalysisToolTest {
     }
 
     @Test
+    void failsClosedWithoutTrustedSecurityContext() {
+        ToolResult result = tool.execute(new ToolInvocation(
+                "direct", "run_python_analysis", objectMapper.createObjectNode()));
+
+        assertEquals("SECURITY_CONTEXT_REQUIRED", result.errorCode());
+        verify(securityGateway, never()).executeAnalysisSql(any(), any());
+    }
+
+    @Test
     void returnsStructuredAnalysisResultAndSeparateTimings() throws Exception {
-        ReadonlySqlValidator.ValidatedQuery query = new ReadonlySqlValidator.ValidatedQuery(
-                "SELECT amount FROM orders", java.util.Set.of("orders"), java.util.Set.of());
         byte[] datasetJson = ("{\"columns\":[{\"name\":\"amount\","
                 + "\"type\":\"DECIMAL\",\"jdbcType\":3,"
                 + "\"encoding\":\"DECIMAL_STRING\"}],"
                 + "\"rows\":[{\"amount\":\"12.50\"}],\"rowCount\":1}")
                 .getBytes(StandardCharsets.UTF_8);
-        when(validator.validate(anyString())).thenReturn(query);
-        when(queryExecutor.executeForAnalysis(any(), anyInt(), anyInt(), anyInt()))
-                .thenReturn(new ReadonlyQueryExecutor.AnalysisDataset(datasetJson, 1, 7));
+        when(securityGateway.executeAnalysisSql(any(), any()))
+                .thenReturn(GatewayResult.success(new AnalysisDataset(datasetJson, 1, 7)));
         JsonNode pythonRoot = objectMapper.readTree(
                 "{\"result\":{\"median\":\"12.50\"},\"warnings\":[]}");
         when(runner.run(any(), anyString())).thenReturn(
@@ -90,17 +97,13 @@ class RunPythonAnalysisToolTest {
 
         assertFalse(result.success());
         assertEquals("PYTHON_NOT_CONFIGURED", result.errorCode());
-        verify(validator, never()).validate(anyString());
-        verify(queryExecutor, never()).executeForAnalysis(any(), anyInt(), anyInt(), anyInt());
+        verify(securityGateway, never()).executeAnalysisSql(any(), any());
     }
 
     @Test
     void propagatesDatasetLimitAndPythonErrors() throws Exception {
-        ReadonlySqlValidator.ValidatedQuery query = new ReadonlySqlValidator.ValidatedQuery(
-                "SELECT * FROM orders", java.util.Set.of("orders"), java.util.Set.of());
-        when(validator.validate(anyString())).thenReturn(query);
-        when(queryExecutor.executeForAnalysis(any(), anyInt(), anyInt(), anyInt()))
-                .thenThrow(new ReadonlyQueryExecutor.QueryExecutionException(
+        when(securityGateway.executeAnalysisSql(any(), any()))
+                .thenReturn(GatewayResult.failure(
                         "DATASET_LIMIT_EXCEEDED", "数据集过大"));
 
         ToolResult datasetFailure = execute("SELECT * FROM orders", "result = {}");
@@ -110,17 +113,15 @@ class RunPythonAnalysisToolTest {
     }
 
     @Test
-    void rejectsDirectMaskedColumnsBeforeQueryExecution() throws Exception {
-        ReadonlySqlValidator.ValidatedQuery query = new ReadonlySqlValidator.ValidatedQuery(
-                "SELECT phone FROM users",
-                java.util.Set.of("users"),
-                java.util.Set.of(1));
-        when(validator.validate(anyString())).thenReturn(query);
+    void propagatesGatewaySensitiveFieldRejection() throws Exception {
+        when(securityGateway.executeAnalysisSql(any(), any()))
+                .thenReturn(GatewayResult.failure(
+                        "SENSITIVE_FIELD_NOT_ANALYZABLE", "敏感字段不可分析"));
 
         ToolResult result = execute("SELECT phone FROM users", "result = {}");
 
         assertEquals("SENSITIVE_FIELD_NOT_ANALYZABLE", result.errorCode());
-        verify(queryExecutor, never()).executeForAnalysis(any(), anyInt(), anyInt(), anyInt());
+        verify(runner, never()).run(any(), anyString());
     }
 
     @Test

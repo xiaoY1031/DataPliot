@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -57,6 +58,25 @@ class PythonAnalysisRunnerTest {
         assertEquals(temporaryDirectory.toString(), environment.get("TEMP"));
         assertFalse(environment.containsKey("DATAPILOT_DB_PASSWORD"));
         assertFalse(environment.containsKey("DEEPSEEK_API_KEY"));
+    }
+
+    @Test
+    void pythonPolicyBlocksPandasDatabaseEntryPoints() throws Exception {
+        String script;
+        try (var input = PythonAnalysisRunnerTest.class.getClassLoader()
+                .getResourceAsStream("python/datapilot_analysis_runner.py")) {
+            if (input == null) {
+                throw new AssertionError("missing Python analysis runner resource");
+            }
+            script = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        assertTrue(script.contains("\"read_sql\""));
+        assertTrue(script.contains("\"read_sql_query\""));
+        assertTrue(script.contains("\"read_sql_table\""));
+        assertTrue(script.contains("\"to_sql\""));
+        assertTrue(script.contains("\"import_optional_dependency\""));
+        assertTrue(script.contains("node.value.id == \"pd\""));
     }
 
     @Test

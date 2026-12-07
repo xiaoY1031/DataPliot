@@ -25,7 +25,8 @@ class ExecuteReadonlySqlToolArchitectureTest {
         assertFalse(fieldTypes.contains(DataSource.class));
         assertFalse(fieldTypes.contains(Connection.class));
         assertFalse(fieldTypes.contains(ReadonlySqlValidator.class));
-        assertFalse(fieldTypes.contains(ReadonlyQueryExecutor.class));
+        assertFalse(fieldTypes.stream()
+                .anyMatch(type -> type.getSimpleName().equals("ReadonlyQueryExecutor")));
         assertEquals(Set.of(SecurityGateway.class),
                 Set.of(ExecuteReadonlySqlTool.class.getDeclaredConstructors()[0]
                         .getParameterTypes()));

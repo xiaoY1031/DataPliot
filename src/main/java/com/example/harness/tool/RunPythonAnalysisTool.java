@@ -1,5 +1,10 @@
 package com.example.harness.tool;
 
+import com.example.harness.security.SecurityContext;
+import com.example.harness.security.gateway.AnalysisDataset;
+import com.example.harness.security.gateway.AnalysisQueryRequest;
+import com.example.harness.security.gateway.GatewayResult;
+import com.example.harness.security.gateway.SecurityGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -32,20 +37,17 @@ public class RunPythonAnalysisTool implements AgentTool {
                     "required", List.of("sql", "code"),
                     "additionalProperties", false));
 
-    private final ReadonlySqlValidator sqlValidator;
-    private final ReadonlyQueryExecutor queryExecutor;
+    private final SecurityGateway securityGateway;
     private final PythonAnalysisRunner pythonRunner;
     private final PythonAnalysisProperties properties;
     private final ObjectMapper objectMapper;
 
     public RunPythonAnalysisTool(
-            ReadonlySqlValidator sqlValidator,
-            ReadonlyQueryExecutor queryExecutor,
+            SecurityGateway securityGateway,
             PythonAnalysisRunner pythonRunner,
             PythonAnalysisProperties properties,
             ObjectMapper objectMapper) {
-        this.sqlValidator = sqlValidator;
-        this.queryExecutor = queryExecutor;
+        this.securityGateway = securityGateway;
         this.pythonRunner = pythonRunner;
         this.properties = properties;
         this.objectMapper = objectMapper;
@@ -58,6 +60,11 @@ public class RunPythonAnalysisTool implements AgentTool {
 
     @Override
     public ToolResult execute(ToolInvocation invocation) {
+        return ToolResult.failure("SECURITY_CONTEXT_REQUIRED", "安全上下文不可用");
+    }
+
+    @Override
+    public ToolResult execute(SecurityContext context, ToolInvocation invocation) {
         long toolStartedAt = System.nanoTime();
         String sql = invocation.arguments().path("sql").asText(null);
         String code = invocation.arguments().path("code").asText(null);
@@ -75,28 +82,12 @@ public class RunPythonAnalysisTool implements AgentTool {
             return ToolResult.failure(e.errorCode(), e.getMessage());
         }
 
-        ReadonlySqlValidator.ValidatedQuery query;
-        try {
-            query = sqlValidator.validate(sql);
-        } catch (ReadonlySqlValidator.SqlValidationException e) {
-            return ToolResult.failure(e.errorCode(), e.getMessage());
+        GatewayResult<AnalysisDataset> queryResult = securityGateway.executeAnalysisSql(
+                context, AnalysisQueryRequest.forPython(sql));
+        if (!queryResult.success()) {
+            return ToolResult.failure(queryResult.errorCode(), queryResult.message());
         }
-        if (!query.maskedColumnIndexes().isEmpty()) {
-            return ToolResult.failure(
-                    "SENSITIVE_FIELD_NOT_ANALYZABLE",
-                    "Python 分析不能直接使用需脱敏字段，请从 SQL 投影中移除这些字段或只查询安全的聚合结果。");
-        }
-
-        ReadonlyQueryExecutor.AnalysisDataset dataset;
-        try {
-            dataset = queryExecutor.executeForAnalysis(
-                    query,
-                    properties.getMaxInputRows(),
-                    properties.getMaxInputBytes(),
-                    properties.getQueryTimeoutSeconds());
-        } catch (ReadonlyQueryExecutor.QueryExecutionException e) {
-            return ToolResult.failure(e.errorCode(), e.getMessage());
-        }
+        AnalysisDataset dataset = queryResult.value();
 
         try {
             PythonAnalysisRunner.PythonRunResult run = pythonRunner.run(dataset.json(), code);

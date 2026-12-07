@@ -19,6 +19,13 @@ BLOCKED_CALLS = {
     "input", "locals", "memoryview", "open", "setattr", "vars", "__import__",
 }
 
+BLOCKED_DATA_ACCESS_ATTRIBUTES = {
+    "read_csv", "read_excel", "read_json", "read_parquet", "read_pickle",
+    "to_csv", "to_excel", "to_json", "to_parquet", "to_pickle",
+    "read_sql", "read_sql_query", "read_sql_table", "to_sql",
+    "import_optional_dependency",
+}
+
 
 class CodePolicy(ast.NodeVisitor):
     def reject(self, reason):
@@ -54,6 +61,10 @@ class CodePolicy(ast.NodeVisitor):
     def visit_Attribute(self, node):
         if node.attr.startswith("__"):
             self.reject("不允许访问双下划线属性")
+        if node.attr in BLOCKED_DATA_ACCESS_ATTRIBUTES:
+            self.reject(f"不允许数据外部访问方法 {node.attr}")
+        if isinstance(node.value, ast.Name) and node.value.id == "pd" and node.attr in {"io", "compat"}:
+            self.reject(f"不允许访问 pandas.{node.attr}")
         self.generic_visit(node)
 
     def visit_Name(self, node):
@@ -64,11 +75,6 @@ class CodePolicy(ast.NodeVisitor):
     def visit_Call(self, node):
         if isinstance(node.func, ast.Name) and node.func.id in BLOCKED_CALLS:
             self.reject(f"不允许调用 {node.func.id}")
-        if isinstance(node.func, ast.Attribute) and node.func.attr in {
-            "read_csv", "read_excel", "read_json", "read_parquet", "read_pickle",
-            "to_csv", "to_excel", "to_json", "to_parquet", "to_pickle",
-        }:
-            self.reject(f"不允许文件读写方法 {node.func.attr}")
         self.generic_visit(node)
 
 

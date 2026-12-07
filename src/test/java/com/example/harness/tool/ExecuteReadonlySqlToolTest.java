@@ -612,8 +612,11 @@ class ExecuteReadonlySqlToolTest {
                 registry,
                 validator,
                 new MySqlQueryExecutor(registry, validator, resultSetMapper, objectMapper),
+                com.example.harness.security.gateway.TestAnalysisExecutors.empty(),
                 new JdbcMetadataExecutor(registry, objectMapper, fieldPolicy),
-                event -> { });
+                event -> { },
+                new PythonAnalysisProperties(),
+                new ChartGenerationProperties());
     }
 
     private boolean containsReason(JsonNode content, String reason) {
