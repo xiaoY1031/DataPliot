@@ -67,7 +67,7 @@ class DefaultSecurityGatewayTest {
     void rejectsToolAuthorizationAndDataSourcePolicyBeforeExecution() {
         Fixture unauthorized = fixture(
                 (securityContext, operation, current) -> AuthorizationDecision.deny(
-                        SecurityErrorCode.OPERATION_NOT_AUTHORIZED),
+                        SecurityErrorCode.POLICY_DENIED),
                 allowPolicy(),
                 true,
                 event -> { });
@@ -83,7 +83,7 @@ class DefaultSecurityGatewayTest {
             public AuthorizationDecision authorizeDataSource(
                     SecurityContext securityContext,
                     PolicySnapshot current) {
-                return AuthorizationDecision.deny(SecurityErrorCode.RESOURCE_DENIED);
+                return AuthorizationDecision.deny(SecurityErrorCode.POLICY_DENIED);
             }
         };
         Fixture deniedResource = fixture(
@@ -91,8 +91,8 @@ class DefaultSecurityGatewayTest {
         GatewayResult<TabularResult> deniedDataSource = deniedResource.gateway.executeSql(
                 context, request);
 
-        assertEquals("SECURITY_OPERATION_NOT_AUTHORIZED", deniedTool.errorCode());
-        assertEquals("SECURITY_RESOURCE_DENIED", deniedDataSource.errorCode());
+        assertEquals("SECURITY_POLICY_DENIED", deniedTool.errorCode());
+        assertEquals("SECURITY_POLICY_DENIED", deniedDataSource.errorCode());
         assertEquals(0, unauthorized.executions.get());
         assertEquals(0, deniedResource.executions.get());
     }
@@ -167,8 +167,8 @@ class DefaultSecurityGatewayTest {
         GatewayResult<TabularResult> toolDenied = missingToolEntry.executeSql(context, request);
         GatewayResult<TabularResult> sqlDenied = missingSqlOperation.executeSql(context, request);
 
-        assertEquals("SECURITY_OPERATION_NOT_AUTHORIZED", toolDenied.errorCode());
-        assertEquals("SECURITY_OPERATION_NOT_AUTHORIZED", sqlDenied.errorCode());
+        assertEquals("SECURITY_POLICY_DENIED", toolDenied.errorCode());
+        assertEquals("SECURITY_POLICY_DENIED", sqlDenied.errorCode());
         assertEquals(0, executions.get());
     }
 
@@ -203,6 +203,106 @@ class DefaultSecurityGatewayTest {
         assertEquals(0, policyFailure.executions.get());
         assertEquals(0, unknownDataSource.executions.get());
         assertEquals(0, invalidSql.executions.get());
+    }
+
+    @Test
+    void authorizationInfrastructureFailuresAreStableAuditedAndNeverExecute() {
+        AtomicInteger executions = new AtomicInteger();
+        List<SecurityAuditEvent> dataSourceEvents = new ArrayList<>();
+        PolicyEngine dataSourceFailure = new PolicyEngine() {
+            @Override
+            public PolicySnapshot acquireSnapshot() {
+                return snapshot;
+            }
+
+            @Override
+            public AuthorizationDecision authorizeDataSource(
+                    SecurityContext securityContext,
+                    PolicySnapshot current) {
+                throw new IllegalStateException("jdbc:mysql://secret-host/password");
+            }
+        };
+        DefaultSecurityGateway dataSourceGateway = gateway(
+                allowAuthorizer(),
+                dataSourceFailure,
+                true,
+                plan -> {
+                    executions.incrementAndGet();
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                dataSourceEvents::add);
+
+        GatewayResult<TabularResult> dataSourceResult = dataSourceGateway.executeSql(
+                context, request);
+
+        assertEquals("SECURITY_AUTHORIZATION_FAILED", dataSourceResult.errorCode());
+        assertFalse(dataSourceResult.message().contains("secret-host"));
+        assertEquals(0, executions.get());
+        assertEquals(1, dataSourceEvents.size());
+        assertEquals(SecurityAuditOutcome.DENIED, dataSourceEvents.get(0).outcome());
+        assertEquals("SECURITY_AUTHORIZATION_FAILED", dataSourceEvents.get(0).errorCode());
+        assertEquals("gateway-test", dataSourceEvents.get(0).policyVersion());
+        assertEquals(context.requestId(), dataSourceEvents.get(0).requestId());
+
+        List<SecurityAuditEvent> authorizerEvents = new ArrayList<>();
+        DefaultSecurityGateway authorizerGateway = gateway(
+                (securityContext, operation, current) -> {
+                    throw new IllegalStateException("internal policy detail");
+                },
+                allowPolicy(),
+                true,
+                plan -> {
+                    executions.incrementAndGet();
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                authorizerEvents::add);
+
+        GatewayResult<TabularResult> authorizerResult = authorizerGateway.executeSql(
+                context, request);
+
+        assertEquals("SECURITY_AUTHORIZATION_FAILED", authorizerResult.errorCode());
+        assertFalse(authorizerResult.message().contains("internal policy detail"));
+        assertEquals(0, executions.get());
+        assertEquals("SECURITY_AUTHORIZATION_FAILED", authorizerEvents.get(0).errorCode());
+        assertEquals(OperationKind.TOOL_EXECUTE, authorizerEvents.get(0).operationKind());
+    }
+
+    @Test
+    void policyProviderAndConfigurationFailuresHaveDistinctAuditedErrors() {
+        AtomicInteger executions = new AtomicInteger();
+        List<SecurityAuditEvent> unavailableEvents = new ArrayList<>();
+        PolicyEngine unavailable = throwingPolicy(new IllegalStateException("provider offline"));
+        DefaultSecurityGateway unavailableGateway = gateway(
+                allowAuthorizer(), unavailable, true,
+                plan -> {
+                    executions.incrementAndGet();
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                unavailableEvents::add);
+
+        GatewayResult<TabularResult> unavailableResult = unavailableGateway.executeSql(
+                context, request);
+
+        assertEquals("SECURITY_POLICY_UNAVAILABLE", unavailableResult.errorCode());
+        assertEquals("SECURITY_POLICY_UNAVAILABLE", unavailableEvents.get(0).errorCode());
+        assertEquals("unavailable", unavailableEvents.get(0).policyVersion());
+
+        List<SecurityAuditEvent> invalidEvents = new ArrayList<>();
+        PolicyEngine invalid = throwingPolicy(
+                new SecurityAccessException(SecurityErrorCode.POLICY_INVALID));
+        DefaultSecurityGateway invalidGateway = gateway(
+                allowAuthorizer(), invalid, true,
+                plan -> {
+                    executions.incrementAndGet();
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                invalidEvents::add);
+
+        GatewayResult<TabularResult> invalidResult = invalidGateway.executeSql(context, request);
+
+        assertEquals("SECURITY_POLICY_INVALID", invalidResult.errorCode());
+        assertEquals("SECURITY_POLICY_INVALID", invalidEvents.get(0).errorCode());
+        assertEquals(0, executions.get());
     }
 
     @Test
@@ -269,8 +369,33 @@ class DefaultSecurityGatewayTest {
 
         GatewayResult<TabularResult> afterQuery = postExecutionFailure.executeSql(context, request);
 
-        assertEquals("SECURITY_AUDIT_UNAVAILABLE", afterQuery.errorCode());
+        assertEquals("QUERY_TIMEOUT", afterQuery.errorCode());
         assertEquals(2, postAuditCalls.get());
+    }
+
+    @Test
+    void deniedAuditFailurePreservesOriginalDenialAndNeverExecutes() {
+        AtomicInteger executions = new AtomicInteger();
+        AtomicInteger auditCalls = new AtomicInteger();
+        DefaultSecurityGateway gateway = gateway(
+                (securityContext, operation, current) -> AuthorizationDecision.deny(
+                        SecurityErrorCode.POLICY_DENIED),
+                allowPolicy(),
+                true,
+                plan -> {
+                    executions.incrementAndGet();
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                event -> {
+                    auditCalls.incrementAndGet();
+                    throw new IllegalStateException("audit offline");
+                });
+
+        GatewayResult<TabularResult> result = gateway.executeSql(context, request);
+
+        assertEquals("SECURITY_POLICY_DENIED", result.errorCode());
+        assertEquals(0, executions.get());
+        assertEquals(1, auditCalls.get());
     }
 
     @Test
@@ -375,7 +500,7 @@ class DefaultSecurityGatewayTest {
 
         DefaultSecurityGateway unauthorizedGateway = analysisGateway(
                 (securityContext, operation, current) -> AuthorizationDecision.deny(
-                        SecurityErrorCode.OPERATION_NOT_AUTHORIZED),
+                        SecurityErrorCode.POLICY_DENIED),
                 new ReadonlySqlValidator(sensitivePolicy(Set.of(), Set.of())),
                 analysisExecutor,
                 event -> { },
@@ -389,12 +514,12 @@ class DefaultSecurityGatewayTest {
         assertEquals("SQL_SAFETY_REJECTED", invalidSql.errorCode());
         assertEquals("SENSITIVE_FIELD_NOT_ANALYZABLE", sensitive.errorCode());
         assertEquals("SENSITIVE_FIELD_NOT_CHARTABLE", chartSensitive.errorCode());
-        assertEquals("SECURITY_OPERATION_NOT_AUTHORIZED", unauthorized.errorCode());
+        assertEquals("SECURITY_POLICY_DENIED", unauthorized.errorCode());
         assertEquals(0, executions.get());
     }
 
     @Test
-    void analysisAuditFailurePreventsExecutionAndSuppressesFailureResult() {
+    void analysisAuditFailurePreventsExecutionAndPreservesFailureResult() {
         AtomicInteger executions = new AtomicInteger();
         DefaultSecurityGateway before = analysisGateway(
                 allowAuthorizer(),
@@ -433,7 +558,7 @@ class DefaultSecurityGatewayTest {
                 SecurityTestSupport.context("run_python_analysis"),
                 AnalysisQueryRequest.forPython("SELECT 1"));
 
-        assertEquals("SECURITY_AUDIT_UNAVAILABLE", suppressed.errorCode());
+        assertEquals("QUERY_TIMEOUT", suppressed.errorCode());
         assertEquals(2, auditCalls.get());
     }
 
@@ -523,7 +648,7 @@ class DefaultSecurityGatewayTest {
         SecurityContext listContext = SecurityTestSupport.context("list_tables");
         DefaultSecurityGateway denied = gateway(
                 (context, operation, current) -> AuthorizationDecision.deny(
-                        SecurityErrorCode.OPERATION_NOT_AUTHORIZED),
+                        SecurityErrorCode.POLICY_DENIED),
                 allowPolicy(),
                 true,
                 plan -> GatewayResult.success(new TabularResult("{}")),
@@ -537,7 +662,7 @@ class DefaultSecurityGatewayTest {
                 metadataExecutor(executions),
                 event -> { });
 
-        assertEquals("SECURITY_OPERATION_NOT_AUTHORIZED", denied.readMetadata(
+        assertEquals("SECURITY_POLICY_DENIED", denied.readMetadata(
                 listContext, MetadataRequest.listTables()).errorCode());
         assertEquals("SECURITY_DATASOURCE_UNKNOWN", unknownDataSource.readMetadata(
                 listContext, MetadataRequest.listTables()).errorCode());
@@ -574,7 +699,7 @@ class DefaultSecurityGatewayTest {
     }
 
     @Test
-    void metadataAuditFailuresPreventExecutionAndSuppressFailedResult() {
+    void metadataAuditFailuresPreventExecutionAndPreserveFailedResult() {
         AtomicInteger executions = new AtomicInteger();
         DefaultSecurityGateway beforeGateway = gateway(
                 (context, operation, current) -> AuthorizationDecision.allow(),
@@ -617,7 +742,7 @@ class DefaultSecurityGatewayTest {
         GatewayResult<MetadataResult> after = afterGateway.readMetadata(
                 SecurityTestSupport.context("list_tables"), MetadataRequest.listTables());
 
-        assertEquals("SECURITY_AUDIT_UNAVAILABLE", after.errorCode());
+        assertEquals("DATABASE_METADATA_ERROR", after.errorCode());
         assertEquals(2, auditCalls.get());
     }
 
@@ -846,6 +971,22 @@ class DefaultSecurityGatewayTest {
                     PolicySnapshot current) {
                 assertSame(fixedSnapshot, current);
                 return AuthorizationDecision.allow();
+            }
+        };
+    }
+
+    private PolicyEngine throwingPolicy(RuntimeException failure) {
+        return new PolicyEngine() {
+            @Override
+            public PolicySnapshot acquireSnapshot() {
+                throw failure;
+            }
+
+            @Override
+            public AuthorizationDecision authorizeDataSource(
+                    SecurityContext securityContext,
+                    PolicySnapshot current) {
+                throw new AssertionError("不应执行数据源授权");
             }
         };
     }

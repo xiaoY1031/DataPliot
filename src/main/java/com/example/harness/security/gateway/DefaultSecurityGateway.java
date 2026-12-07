@@ -14,6 +14,8 @@ import com.example.harness.security.ToolAuthorizer;
 import com.example.harness.tool.ChartGenerationProperties;
 import com.example.harness.tool.PythonAnalysisProperties;
 import com.example.harness.tool.ReadonlySqlValidator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -22,6 +24,8 @@ import java.util.regex.Pattern;
 /** 编排授权、策略、请求校验、批准执行和安全审计。 */
 @Component
 public final class DefaultSecurityGateway implements SecurityGateway {
+
+    private static final Logger log = LoggerFactory.getLogger(DefaultSecurityGateway.class);
 
     public static final String EXECUTE_SQL_TOOL = "execute_readonly_sql";
     public static final String SAMPLE_TABLE_TOOL = "sample_table_data";
@@ -369,28 +373,84 @@ public final class DefaultSecurityGateway implements SecurityGateway {
                     context, expectedTool, null, operation,
                     SecurityErrorCode.POLICY_UNAVAILABLE);
         }
+        if (snapshot == null) {
+            return deny(
+                    context, expectedTool, null, operation,
+                    SecurityErrorCode.POLICY_UNAVAILABLE);
+        }
 
-        AuthorizationDecision toolEntryDecision = toolAuthorizer.authorize(
-                context, OperationKind.TOOL_EXECUTE, snapshot);
+        AuthorizationDecision toolEntryDecision;
+        try {
+            toolEntryDecision = toolAuthorizer.authorize(
+                    context, OperationKind.TOOL_EXECUTE, snapshot);
+        } catch (SecurityAccessException e) {
+            return deny(
+                    context, expectedTool, snapshot, OperationKind.TOOL_EXECUTE,
+                    e.error());
+        } catch (RuntimeException e) {
+            return deny(
+                    context, expectedTool, snapshot, OperationKind.TOOL_EXECUTE,
+                    SecurityErrorCode.AUTHORIZATION_FAILED);
+        }
+        if (toolEntryDecision == null) {
+            return deny(
+                    context, expectedTool, snapshot, OperationKind.TOOL_EXECUTE,
+                    SecurityErrorCode.AUTHORIZATION_FAILED);
+        }
         if (!toolEntryDecision.allowed()) {
             return deny(
                     context, expectedTool, snapshot, OperationKind.TOOL_EXECUTE,
                     toolEntryDecision.denialReason());
         }
-        AuthorizationDecision operationDecision = toolAuthorizer.authorize(
-                context, operation, snapshot);
+        AuthorizationDecision operationDecision;
+        try {
+            operationDecision = toolAuthorizer.authorize(context, operation, snapshot);
+        } catch (SecurityAccessException e) {
+            return deny(context, expectedTool, snapshot, operation, e.error());
+        } catch (RuntimeException e) {
+            return deny(
+                    context, expectedTool, snapshot, operation,
+                    SecurityErrorCode.AUTHORIZATION_FAILED);
+        }
+        if (operationDecision == null) {
+            return deny(
+                    context, expectedTool, snapshot, operation,
+                    SecurityErrorCode.AUTHORIZATION_FAILED);
+        }
         if (!operationDecision.allowed()) {
             return deny(
                     context, expectedTool, snapshot, operation,
                     operationDecision.denialReason());
         }
-        AuthorizationDecision resourceDecision = policyEngine.authorizeDataSource(context, snapshot);
+        AuthorizationDecision resourceDecision;
+        try {
+            resourceDecision = policyEngine.authorizeDataSource(context, snapshot);
+        } catch (SecurityAccessException e) {
+            return deny(context, expectedTool, snapshot, operation, e.error());
+        } catch (RuntimeException e) {
+            return deny(
+                    context, expectedTool, snapshot, operation,
+                    SecurityErrorCode.AUTHORIZATION_FAILED);
+        }
+        if (resourceDecision == null) {
+            return deny(
+                    context, expectedTool, snapshot, operation,
+                    SecurityErrorCode.AUTHORIZATION_FAILED);
+        }
         if (!resourceDecision.allowed()) {
             return deny(
                     context, expectedTool, snapshot, operation,
                     resourceDecision.denialReason());
         }
-        if (!dataSourceRegistry.contains(context.dataSourceId())) {
+        boolean registered;
+        try {
+            registered = dataSourceRegistry.contains(context.dataSourceId());
+        } catch (RuntimeException e) {
+            return deny(
+                    context, expectedTool, snapshot, operation,
+                    SecurityErrorCode.AUTHORIZATION_FAILED);
+        }
+        if (!registered) {
             return deny(
                     context, expectedTool, snapshot, operation,
                     SecurityErrorCode.DATASOURCE_UNKNOWN);
@@ -459,10 +519,10 @@ public final class DefaultSecurityGateway implements SecurityGateway {
             result = GatewayResult.failure(
                     "DATABASE_EXECUTION_ERROR", "数据库执行器未返回结果");
         }
-        if (!result.success() && !record(auditEvent(
-                context, expectedTool, snapshot, operation,
-                true, result.errorCode(), SecurityAuditOutcome.EXECUTION_FAILED))) {
-            return auditUnavailable();
+        if (!result.success()) {
+            record(auditEvent(
+                    context, expectedTool, snapshot, operation,
+                    true, result.errorCode(), SecurityAuditOutcome.EXECUTION_FAILED));
         }
         return result;
     }
@@ -485,11 +545,9 @@ public final class DefaultSecurityGateway implements SecurityGateway {
             OperationKind operation,
             String errorCode,
             String message) {
-        if (!record(auditEvent(
+        record(auditEvent(
                 context, expectedTool, snapshot, operation,
-                false, errorCode, SecurityAuditOutcome.DENIED))) {
-            return auditUnavailable();
-        }
+                false, errorCode, SecurityAuditOutcome.DENIED));
         return GatewayResult.failure(errorCode, message);
     }
 
@@ -498,6 +556,10 @@ public final class DefaultSecurityGateway implements SecurityGateway {
             auditLogger.record(event);
             return true;
         } catch (RuntimeException e) {
+            log.error(
+                    "安全审计写入失败 outcome={} errorCode={} tool={} requestId={} exceptionType={}",
+                    event.outcome(), event.errorCode(), event.toolName(), event.requestId(),
+                    e.getClass().getSimpleName());
             return false;
         }
     }

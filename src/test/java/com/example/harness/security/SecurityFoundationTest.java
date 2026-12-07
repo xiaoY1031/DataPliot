@@ -63,7 +63,7 @@ class SecurityFoundationTest {
         assertEquals(SecurityErrorCode.DATASOURCE_UNKNOWN,
                 authorizer.authorize(context("allowed", "fake_tool", "missing"),
                         OperationKind.TOOL_EXECUTE, snapshot).denialReason());
-        assertEquals(SecurityErrorCode.OPERATION_NOT_AUTHORIZED,
+        assertEquals(SecurityErrorCode.POLICY_DENIED,
                 authorizer.authorize(context("allowed", "fake_tool", "default"),
                         OperationKind.SQL_QUERY, snapshot).denialReason());
     }
@@ -196,7 +196,8 @@ class SecurityFoundationTest {
     @Test
     void invalidHotUpdateCannotReplaceLastValidSnapshot() throws IOException {
         Path file = policy("stable-version", "ALLOW", true);
-        YamlPolicyEngine engine = engine(file);
+        List<PolicyLoadAuditEvent> policyEvents = new ArrayList<>();
+        YamlPolicyEngine engine = engine(file, policyAuditLogger(policyEvents));
         PolicySnapshot stable = engine.acquireSnapshot();
 
         Files.writeString(file, """
@@ -218,11 +219,64 @@ class SecurityFoundationTest {
         assertEquals(PolicyAccess.ALLOW, retained.dataSourceAccess("default"));
         assertTrue(retained.allows(
                 "allowed", "fake_tool", "default", OperationKind.TOOL_EXECUTE));
+        assertEquals(1, policyEvents.size());
+        assertEquals("stable-version", policyEvents.get(0).retainedPolicyVersion());
+        assertEquals("POLICY_FEATURE_UNSUPPORTED", policyEvents.get(0).errorCode());
 
         Files.writeString(file, policyText("new-valid-version", "DENY", false));
         PolicySnapshot updated = engine.acquireSnapshot();
         assertEquals("new-valid-version", updated.version().value());
         assertEquals(PolicyAccess.DENY, updated.dataSourceAccess("default"));
+    }
+
+    @Test
+    void policyProviderUnavailabilityDoesNotFallBackToAStaleSnapshot() throws IOException {
+        Path file = policy("provider-stable", "ALLOW", true);
+        List<PolicyLoadAuditEvent> policyEvents = new ArrayList<>();
+        YamlPolicyEngine engine = engine(file, policyAuditLogger(policyEvents));
+        PolicySnapshot stable = engine.acquireSnapshot();
+
+        Files.delete(file);
+        SecurityAccessException unavailable = assertThrows(
+                SecurityAccessException.class,
+                engine::acquireSnapshot);
+
+        assertEquals(SecurityErrorCode.POLICY_UNAVAILABLE, unavailable.error());
+        assertEquals("provider-stable", stable.version().value());
+        assertEquals(1, policyEvents.size());
+        assertEquals("provider-stable", policyEvents.get(0).retainedPolicyVersion());
+        assertEquals("SECURITY_POLICY_UNAVAILABLE", policyEvents.get(0).errorCode());
+
+        Files.writeString(file, policyText("provider-recovered", "DENY", false));
+        PolicySnapshot recovered = engine.acquireSnapshot();
+        assertEquals("provider-recovered", recovered.version().value());
+        assertEquals(PolicyAccess.DENY, recovered.dataSourceAccess("default"));
+    }
+
+    @Test
+    void invalidHotUpdateAuditFailurePreventsUseOfTheRetainedSnapshot() throws IOException {
+        Path file = policy("audit-stable", "ALLOW", true);
+        SecurityAuditLogger unavailableAudit = new SecurityAuditLogger() {
+            @Override
+            public void record(SecurityAuditEvent event) {
+            }
+
+            @Override
+            public void recordPolicyLoadFailure(PolicyLoadAuditEvent event) {
+                throw new IllegalStateException("audit offline");
+            }
+        };
+        YamlPolicyEngine engine = engine(file, unavailableAudit);
+        PolicySnapshot stable = engine.acquireSnapshot();
+
+        Files.writeString(file, policyTextWithOperations(
+                "audit-unsupported", "[TOOL_EXECUTE, SAMPLE_READ]"));
+        SecurityAccessException error = assertThrows(
+                SecurityAccessException.class,
+                engine::acquireSnapshot);
+
+        assertEquals(SecurityErrorCode.AUDIT_UNAVAILABLE, error.error());
+        assertEquals("audit-stable", stable.version().value());
     }
 
     @Test
@@ -282,6 +336,86 @@ class SecurityFoundationTest {
     }
 
     @Test
+    void onlyFullyEnforcedOperationsCanBeConfigured() throws IOException {
+        Path file = writePolicy(
+                "supported-operations.yml",
+                policyTextWithOperations(
+                        "supported-operations",
+                        "[TOOL_EXECUTE, SQL_QUERY, METADATA_READ]"));
+
+        PolicySnapshot snapshot = engine(file).acquireSnapshot();
+
+        assertTrue(snapshot.allows(
+                "allowed", "fake_tool", "default", OperationKind.TOOL_EXECUTE));
+        assertTrue(snapshot.allows(
+                "allowed", "fake_tool", "default", OperationKind.SQL_QUERY));
+        assertTrue(snapshot.allows(
+                "allowed", "fake_tool", "default", OperationKind.METADATA_READ));
+    }
+
+    @Test
+    void knownButUnenforcedOperationsAreRejectedAsUnsupported() throws IOException {
+        for (OperationKind operation : List.of(
+                OperationKind.SAMPLE_READ,
+                OperationKind.PYTHON_ANALYSIS,
+                OperationKind.CHART_RENDER)) {
+            Path file = writePolicy(
+                    "unsupported-" + operation + ".yml",
+                    policyTextWithOperations(operation.name(), "[" + operation + "]"));
+
+            assertUnsupported(file);
+        }
+    }
+
+    @Test
+    void unknownOperationRemainsInvalid() throws IOException {
+        Path file = writePolicy(
+                "unknown-operation.yml",
+                policyTextWithOperations("unknown-operation", "[FUTURE_DATABASE_ACCESS]"));
+
+        SecurityAccessException error = assertThrows(
+                SecurityAccessException.class,
+                () -> engine(file).acquireSnapshot());
+
+        assertEquals(SecurityErrorCode.POLICY_INVALID, error.error());
+    }
+
+    @Test
+    void mixedSupportedAndUnsupportedOperationsRejectTheWholePolicy() throws IOException {
+        Path file = writePolicy(
+                "mixed-operations.yml",
+                policyTextWithOperations(
+                        "mixed-operations",
+                        "[TOOL_EXECUTE, SQL_QUERY, SAMPLE_READ]"));
+        YamlPolicyEngine engine = engine(file);
+
+        assertEquals(SecurityErrorCode.POLICY_FEATURE_UNSUPPORTED,
+                assertThrows(SecurityAccessException.class, engine::acquireSnapshot).error());
+        assertEquals(SecurityErrorCode.POLICY_FEATURE_UNSUPPORTED,
+                assertThrows(SecurityAccessException.class, engine::acquireSnapshot).error());
+    }
+
+    @Test
+    void unsupportedOperationHotUpdateCannotReplaceLastValidSnapshot() throws IOException {
+        Path file = writePolicy(
+                "operation-hot-update.yml",
+                policyTextWithOperations("operation-stable", "[TOOL_EXECUTE]"));
+        YamlPolicyEngine engine = engine(file);
+        PolicySnapshot stable = engine.acquireSnapshot();
+
+        Files.writeString(file, policyTextWithOperations(
+                "operation-unsupported", "[TOOL_EXECUTE, CHART_RENDER]"));
+        PolicySnapshot retained = engine.acquireSnapshot();
+
+        assertSame(stable, retained);
+        assertEquals("operation-stable", retained.version().value());
+        assertTrue(retained.allows(
+                "allowed", "fake_tool", "default", OperationKind.TOOL_EXECUTE));
+        assertFalse(retained.allows(
+                "allowed", "fake_tool", "default", OperationKind.CHART_RENDER));
+    }
+
+    @Test
     void toolArgumentsCannotReplaceTrustedPrincipal() {
         AtomicInteger executions = new AtomicInteger();
         List<SecurityAuditEvent> events = new ArrayList<>();
@@ -323,10 +457,50 @@ class SecurityFoundationTest {
         assertEquals("SECURITY_PRINCIPAL_UNKNOWN", events.get(1).errorCode());
     }
 
+    @Test
+    void toolEntryAuditFailureFailsClosedWithoutReplacingAnExistingDenial() {
+        AtomicInteger allowedExecutions = new AtomicInteger();
+        ToolExecutor allowed = executor(
+                allowedExecutions,
+                policy("audit-unavailable", "ALLOW", true),
+                event -> {
+                    throw new IllegalStateException("audit offline");
+                });
+
+        ToolResult unavailable = allowed.execute(
+                context("allowed", "fake_tool", "default"),
+                "call-audit", "fake_tool", "{}");
+
+        assertEquals("SECURITY_AUDIT_UNAVAILABLE", unavailable.errorCode());
+        assertEquals(0, allowedExecutions.get());
+
+        AtomicInteger deniedExecutions = new AtomicInteger();
+        ToolExecutor denied = executor(
+                deniedExecutions,
+                policy("policy-denied", "ALLOW", false),
+                event -> {
+                    throw new IllegalStateException("audit offline");
+                });
+
+        ToolResult originalDenial = denied.execute(
+                context("allowed", "fake_tool", "default"),
+                "call-denied", "fake_tool", "{}");
+
+        assertEquals("SECURITY_POLICY_DENIED", originalDenial.errorCode());
+        assertEquals(0, deniedExecutions.get());
+    }
+
     private ToolExecutor executor(
             AtomicInteger executions,
             Path policyFile,
             List<SecurityAuditEvent> events) {
+        return executor(executions, policyFile, events::add);
+    }
+
+    private ToolExecutor executor(
+            AtomicInteger executions,
+            Path policyFile,
+            SecurityAuditLogger auditLogger) {
         AgentTool tool = new AgentTool() {
             @Override
             public ToolDefinition definition() {
@@ -352,7 +526,7 @@ class SecurityFoundationTest {
                 null,
                 engine(policyFile),
                 new ExactToolAuthorizer(),
-                events::add);
+                auditLogger);
     }
 
     private SecurityContext context(String principalId, String tool, String dataSource) {
@@ -366,6 +540,24 @@ class SecurityFoundationTest {
 
     private YamlPolicyEngine engine(Path file) {
         return new YamlPolicyEngine(new DefaultResourceLoader(), file.toUri().toString());
+    }
+
+    private YamlPolicyEngine engine(Path file, SecurityAuditLogger auditLogger) {
+        return new YamlPolicyEngine(
+                new DefaultResourceLoader(), file.toUri().toString(), auditLogger);
+    }
+
+    private SecurityAuditLogger policyAuditLogger(List<PolicyLoadAuditEvent> events) {
+        return new SecurityAuditLogger() {
+            @Override
+            public void record(SecurityAuditEvent event) {
+            }
+
+            @Override
+            public void recordPolicyLoadFailure(PolicyLoadAuditEvent event) {
+                events.add(event);
+            }
+        };
     }
 
     private Path policy(String version, String access, boolean grant) {
@@ -411,5 +603,22 @@ class SecurityFoundationTest {
                     databases: {}
                 authorizations:
                 %s""".formatted(version, access, authorizations.indent(2));
+    }
+
+    private String policyTextWithOperations(String version, String operations) {
+        return """
+                version: "%s"
+                principals: [allowed]
+                tools: [fake_tool]
+                datasources:
+                  default:
+                    access: ALLOW
+                    databases: {}
+                authorizations:
+                  - principal: allowed
+                    tool: fake_tool
+                    datasource: default
+                    operations: %s
+                """.formatted(version, operations);
     }
 }

@@ -92,12 +92,45 @@ public class ToolExecutor {
         } catch (RuntimeException e) {
             return denied(context, toolName, operation, null, SecurityErrorCode.POLICY_UNAVAILABLE);
         }
+        if (snapshot == null) {
+            return denied(
+                    context, toolName, operation, null,
+                    SecurityErrorCode.POLICY_UNAVAILABLE);
+        }
 
-        AuthorizationDecision toolDecision = toolAuthorizer.authorize(context, operation, snapshot);
+        AuthorizationDecision toolDecision;
+        try {
+            toolDecision = toolAuthorizer.authorize(context, operation, snapshot);
+        } catch (SecurityAccessException e) {
+            return denied(context, toolName, operation, snapshot, e.error());
+        } catch (RuntimeException e) {
+            return denied(
+                    context, toolName, operation, snapshot,
+                    SecurityErrorCode.AUTHORIZATION_FAILED);
+        }
+        if (toolDecision == null) {
+            return denied(
+                    context, toolName, operation, snapshot,
+                    SecurityErrorCode.AUTHORIZATION_FAILED);
+        }
         if (!toolDecision.allowed()) {
             return denied(context, toolName, operation, snapshot, toolDecision.denialReason());
         }
-        AuthorizationDecision resourceDecision = policyEngine.authorizeDataSource(context, snapshot);
+        AuthorizationDecision resourceDecision;
+        try {
+            resourceDecision = policyEngine.authorizeDataSource(context, snapshot);
+        } catch (SecurityAccessException e) {
+            return denied(context, toolName, operation, snapshot, e.error());
+        } catch (RuntimeException e) {
+            return denied(
+                    context, toolName, operation, snapshot,
+                    SecurityErrorCode.AUTHORIZATION_FAILED);
+        }
+        if (resourceDecision == null) {
+            return denied(
+                    context, toolName, operation, snapshot,
+                    SecurityErrorCode.AUTHORIZATION_FAILED);
+        }
         if (!resourceDecision.allowed()) {
             return denied(context, toolName, operation, snapshot, resourceDecision.denialReason());
         }
@@ -105,8 +138,12 @@ public class ToolExecutor {
             return denied(context, toolName, operation, snapshot, SecurityErrorCode.TOOL_UNKNOWN);
         }
 
-        securityAuditLogger.record(auditEvent(
-                context, toolName, operation, snapshot, true, null));
+        if (!recordAudit(auditEvent(
+                context, toolName, operation, snapshot, true, null))) {
+            return ToolResult.failure(
+                    SecurityErrorCode.AUDIT_UNAVAILABLE.code(),
+                    SecurityErrorCode.AUDIT_UNAVAILABLE.publicMessage());
+        }
         return executeRaw(context, toolCallId, toolName, rawArguments);
     }
 
@@ -151,9 +188,22 @@ public class ToolExecutor {
             OperationKind operation,
             PolicySnapshot snapshot,
             SecurityErrorCode error) {
-        securityAuditLogger.record(auditEvent(
+        recordAudit(auditEvent(
                 context, requestedToolName, operation, snapshot, false, error));
         return ToolResult.failure(error.code(), error.publicMessage());
+    }
+
+    private boolean recordAudit(SecurityAuditEvent event) {
+        try {
+            securityAuditLogger.record(event);
+            return true;
+        } catch (RuntimeException e) {
+            log.error(
+                    "安全审计写入失败 outcome={} errorCode={} tool={} requestId={} exceptionType={}",
+                    event.outcome(), event.errorCode(), event.toolName(), event.requestId(),
+                    e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     private SecurityAuditEvent auditEvent(

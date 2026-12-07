@@ -63,7 +63,7 @@ public final class SecurityTestSupport {
                     PolicySnapshot policySnapshot) {
                 return policySnapshot.dataSourceAccess(securityContext.dataSourceId()) == PolicyAccess.ALLOW
                         ? AuthorizationDecision.allow()
-                        : AuthorizationDecision.deny(SecurityErrorCode.RESOURCE_DENIED);
+                        : AuthorizationDecision.deny(SecurityErrorCode.POLICY_DENIED);
             }
         };
         return new ToolExecutor(

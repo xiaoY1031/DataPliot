@@ -41,7 +41,7 @@ class SecurityGatewayAuthorizationConsistencyTest {
         RaceFixture fixture = fixture(v1, v2);
         ToolResult result = fixture.execute();
 
-        assertEquals("SECURITY_OPERATION_NOT_AUTHORIZED", result.errorCode());
+        assertEquals("SECURITY_POLICY_DENIED", result.errorCode());
         assertEquals(2, fixture.policyAcquisitions());
         assertEquals(0, fixture.databaseExecutionCount());
     }
@@ -54,7 +54,7 @@ class SecurityGatewayAuthorizationConsistencyTest {
         RaceFixture fixture = fixture(v2, v1);
         ToolResult result = fixture.execute();
 
-        assertEquals("SECURITY_OPERATION_NOT_AUTHORIZED", result.errorCode());
+        assertEquals("SECURITY_POLICY_DENIED", result.errorCode());
         assertEquals(2, fixture.policyAcquisitions());
         assertEquals(0, fixture.databaseExecutionCount());
     }
@@ -149,7 +149,7 @@ class SecurityGatewayAuthorizationConsistencyTest {
             }
             return snapshot.dataSourceAccess(context.dataSourceId()) == PolicyAccess.ALLOW
                     ? AuthorizationDecision.allow()
-                    : AuthorizationDecision.deny(SecurityErrorCode.RESOURCE_DENIED);
+                    : AuthorizationDecision.deny(SecurityErrorCode.POLICY_DENIED);
         }
     }
 

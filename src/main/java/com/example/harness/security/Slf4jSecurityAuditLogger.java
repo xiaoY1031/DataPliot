@@ -30,4 +30,11 @@ public class Slf4jSecurityAuditLogger implements SecurityAuditLogger {
                     event.operationKind(), event.policyVersion(), event.errorCode(), event.timestamp());
         }
     }
+
+    @Override
+    public void recordPolicyLoadFailure(PolicyLoadAuditEvent event) {
+        log.warn(
+                "outcome=POLICY_LOAD_FAILED retainedPolicyVersion={} errorCode={} timestamp={}",
+                event.retainedPolicyVersion(), event.errorCode(), event.timestamp());
+    }
 }

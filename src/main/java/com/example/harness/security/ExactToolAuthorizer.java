@@ -28,7 +28,7 @@ public class ExactToolAuthorizer implements ToolAuthorizer {
                 context.toolName(),
                 context.dataSourceId(),
                 operation)) {
-            return AuthorizationDecision.deny(SecurityErrorCode.OPERATION_NOT_AUTHORIZED);
+            return AuthorizationDecision.deny(SecurityErrorCode.POLICY_DENIED);
         }
         return AuthorizationDecision.allow();
     }
