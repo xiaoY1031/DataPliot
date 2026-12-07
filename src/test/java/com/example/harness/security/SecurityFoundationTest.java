@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -105,6 +106,141 @@ class SecurityFoundationTest {
         assertEquals(SecurityErrorCode.POLICY_INVALID,
                 assertThrows(SecurityAccessException.class,
                         () -> engine(invalidAccess).acquireSnapshot()).error());
+    }
+
+    @Test
+    void emptyDatabaseHierarchyRemainsSupported() {
+        PolicySnapshot snapshot = engine(policy("empty-databases", "ALLOW", true))
+                .acquireSnapshot();
+
+        assertEquals("empty-databases", snapshot.version().value());
+        assertEquals(PolicyAccess.ALLOW, snapshot.dataSourceAccess("default"));
+    }
+
+    @Test
+    void nonEmptyDatabaseTableAndColumnPoliciesAreRejectedAsUnsupported() throws IOException {
+        Path databasePolicy = writePolicy("database-policy.yml", """
+                version: "database-policy"
+                principals: [allowed]
+                tools: [fake_tool]
+                datasources:
+                  default:
+                    access: ALLOW
+                    databases:
+                      campus:
+                        access: ALLOW
+                authorizations: []
+                """);
+        Path tablePolicy = writePolicy("table-policy.yml", """
+                version: "table-policy"
+                principals: [allowed]
+                tools: [fake_tool]
+                datasources:
+                  default:
+                    access: ALLOW
+                    databases:
+                      campus:
+                        access: ALLOW
+                        tables:
+                          users:
+                            access: DENY
+                authorizations: []
+                """);
+        Path columnPolicy = writePolicy("column-policy.yml", """
+                version: "column-policy"
+                principals: [allowed]
+                tools: [fake_tool]
+                datasources:
+                  default:
+                    access: ALLOW
+                    databases:
+                      campus:
+                        access: ALLOW
+                        tables:
+                          users:
+                            access: ALLOW
+                            columns:
+                              phone:
+                                access: DENY
+                authorizations: []
+                """);
+
+        assertUnsupported(databasePolicy);
+        assertUnsupported(tablePolicy);
+        assertUnsupported(columnPolicy);
+    }
+
+    @Test
+    void unknownNestedPolicyFieldRemainsInvalid() throws IOException {
+        Path unknown = writePolicy("unknown-nested.yml", """
+                version: "unknown-nested"
+                principals: [allowed]
+                tools: [fake_tool]
+                datasources:
+                  default:
+                    access: ALLOW
+                    databases:
+                      campus:
+                        access: ALLOW
+                        future_policy: enabled
+                authorizations: []
+                """);
+
+        SecurityAccessException error = assertThrows(
+                SecurityAccessException.class,
+                () -> engine(unknown).acquireSnapshot());
+
+        assertEquals(SecurityErrorCode.POLICY_INVALID, error.error());
+    }
+
+    @Test
+    void invalidHotUpdateCannotReplaceLastValidSnapshot() throws IOException {
+        Path file = policy("stable-version", "ALLOW", true);
+        YamlPolicyEngine engine = engine(file);
+        PolicySnapshot stable = engine.acquireSnapshot();
+
+        Files.writeString(file, """
+                version: "unsupported-version"
+                principals: [allowed]
+                tools: [fake_tool]
+                datasources:
+                  default:
+                    access: DENY
+                    databases:
+                      campus:
+                        access: ALLOW
+                authorizations: []
+                """);
+        PolicySnapshot retained = engine.acquireSnapshot();
+
+        assertSame(stable, retained);
+        assertEquals("stable-version", retained.version().value());
+        assertEquals(PolicyAccess.ALLOW, retained.dataSourceAccess("default"));
+        assertTrue(retained.allows(
+                "allowed", "fake_tool", "default", OperationKind.TOOL_EXECUTE));
+
+        Files.writeString(file, policyText("new-valid-version", "DENY", false));
+        PolicySnapshot updated = engine.acquireSnapshot();
+        assertEquals("new-valid-version", updated.version().value());
+        assertEquals(PolicyAccess.DENY, updated.dataSourceAccess("default"));
+    }
+
+    @Test
+    void initialUnsupportedPolicyFailsClosed() throws IOException {
+        Path unsupported = writePolicy("initial-unsupported.yml", """
+                version: "unsupported"
+                principals: [allowed]
+                tools: [fake_tool]
+                datasources:
+                  default:
+                    access: ALLOW
+                    databases:
+                      campus:
+                        access: ALLOW
+                authorizations: []
+                """);
+
+        assertUnsupported(unsupported);
     }
 
     @Test
@@ -240,6 +376,20 @@ class SecurityFoundationTest {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private Path writePolicy(String fileName, String content) throws IOException {
+        Path file = temporaryDirectory.resolve(fileName);
+        Files.writeString(file, content);
+        return file;
+    }
+
+    private void assertUnsupported(Path file) {
+        SecurityAccessException error = assertThrows(
+                SecurityAccessException.class,
+                () -> engine(file).acquireSnapshot());
+        assertEquals(SecurityErrorCode.POLICY_FEATURE_UNSUPPORTED, error.error());
+        assertEquals("POLICY_FEATURE_UNSUPPORTED", error.error().code());
     }
 
     private String policyText(String version, String access, boolean grant) {

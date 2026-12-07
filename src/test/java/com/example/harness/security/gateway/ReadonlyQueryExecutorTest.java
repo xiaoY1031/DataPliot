@@ -108,6 +108,7 @@ class ReadonlyQueryExecutorTest {
             String sql, int maxRows, int maxBytes) throws Exception {
         return executor.execute(new ApprovedAnalysisQueryPlan(
                 "default",
+                new com.example.harness.security.PolicyVersion("executor-test"),
                 validator.validate(sql),
                 AnalysisQueryRequest.Purpose.PYTHON,
                 maxRows,

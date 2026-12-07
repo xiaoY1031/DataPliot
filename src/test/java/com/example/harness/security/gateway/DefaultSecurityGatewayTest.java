@@ -1,6 +1,7 @@
 package com.example.harness.security.gateway;
 
 import com.example.harness.security.AuthorizationDecision;
+import com.example.harness.security.ExactToolAuthorizer;
 import com.example.harness.security.OperationKind;
 import com.example.harness.security.PolicyAccess;
 import com.example.harness.security.PolicyEngine;
@@ -34,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -93,6 +95,81 @@ class DefaultSecurityGatewayTest {
         assertEquals("SECURITY_RESOURCE_DENIED", deniedDataSource.errorCode());
         assertEquals(0, unauthorized.executions.get());
         assertEquals(0, deniedResource.executions.get());
+    }
+
+    @Test
+    void completeSqlAuthorizationUsesOneSnapshotAndBindsPlanVersion() {
+        PolicySnapshot current = SecurityTestSupport.snapshot(
+                "consistent-v1",
+                "execute_readonly_sql",
+                Set.of(OperationKind.TOOL_EXECUTE, OperationKind.SQL_QUERY));
+        AtomicInteger acquisitions = new AtomicInteger();
+        PolicyEngine policy = fixedPolicy(current, acquisitions);
+        List<OperationKind> operations = new ArrayList<>();
+        List<PolicySnapshot> checkedSnapshots = new ArrayList<>();
+        ExactToolAuthorizer exact = new ExactToolAuthorizer();
+        ToolAuthorizer authorizer = (securityContext, operation, checked) -> {
+            operations.add(operation);
+            checkedSnapshots.add(checked);
+            return exact.authorize(securityContext, operation, checked);
+        };
+        AtomicReference<ApprovedQueryPlan> approved = new AtomicReference<>();
+        DefaultSecurityGateway gateway = gateway(
+                authorizer,
+                policy,
+                true,
+                plan -> {
+                    approved.set(plan);
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                event -> { });
+
+        GatewayResult<TabularResult> result = gateway.executeSql(context, request);
+
+        assertTrue(result.success());
+        assertEquals(1, acquisitions.get());
+        assertEquals(List.of(OperationKind.TOOL_EXECUTE, OperationKind.SQL_QUERY), operations);
+        assertEquals(2, checkedSnapshots.size());
+        assertSame(current, checkedSnapshots.get(0));
+        assertSame(current, checkedSnapshots.get(1));
+        assertEquals("consistent-v1", approved.get().policyVersion().value());
+    }
+
+    @Test
+    void denialOfEitherSqlPermissionPreventsApprovedPlanAndExecution() {
+        AtomicInteger executions = new AtomicInteger();
+        ExactToolAuthorizer exact = new ExactToolAuthorizer();
+        DefaultSecurityGateway missingToolEntry = gateway(
+                exact,
+                fixedPolicy(SecurityTestSupport.snapshot(
+                        "sql-only",
+                        "execute_readonly_sql",
+                        Set.of(OperationKind.SQL_QUERY)), new AtomicInteger()),
+                true,
+                plan -> {
+                    executions.incrementAndGet();
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                event -> { });
+        DefaultSecurityGateway missingSqlOperation = gateway(
+                exact,
+                fixedPolicy(SecurityTestSupport.snapshot(
+                        "tool-only",
+                        "execute_readonly_sql",
+                        Set.of(OperationKind.TOOL_EXECUTE)), new AtomicInteger()),
+                true,
+                plan -> {
+                    executions.incrementAndGet();
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                event -> { });
+
+        GatewayResult<TabularResult> toolDenied = missingToolEntry.executeSql(context, request);
+        GatewayResult<TabularResult> sqlDenied = missingSqlOperation.executeSql(context, request);
+
+        assertEquals("SECURITY_OPERATION_NOT_AUTHORIZED", toolDenied.errorCode());
+        assertEquals("SECURITY_OPERATION_NOT_AUTHORIZED", sqlDenied.errorCode());
+        assertEquals(0, executions.get());
     }
 
     @Test
@@ -258,6 +335,7 @@ class DefaultSecurityGatewayTest {
 
         assertTrue(result.success(), result.toString());
         assertEquals("default", approvedPlan.get().dataSourceId());
+        assertEquals("gateway-test", approvedPlan.get().policyVersion().value());
         assertEquals(321, approvedPlan.get().maxRows());
         assertEquals(6543, approvedPlan.get().maxBytes());
         assertEquals(7, approvedPlan.get().queryTimeoutSeconds());
@@ -395,11 +473,13 @@ class DefaultSecurityGatewayTest {
         AtomicInteger queries = new AtomicInteger();
         AtomicInteger metadataReads = new AtomicInteger();
         List<SecurityAuditEvent> events = new ArrayList<>();
+        List<OperationKind> authorizationChecks = new ArrayList<>();
         MetadataExecutor metadataExecutor = new MetadataExecutor() {
             @Override
             public GatewayResult<MetadataResult> execute(ApprovedMetadataPlan plan) {
                 metadataReads.incrementAndGet();
                 assertEquals("default", plan.dataSourceId());
+                assertEquals("gateway-test", plan.policyVersion().value());
                 assertEquals(MetadataRequest.Type.LIST_TABLES, plan.request().type());
                 return GatewayResult.success(new MetadataResult("{\"tables\":[]}"));
             }
@@ -411,7 +491,7 @@ class DefaultSecurityGatewayTest {
         };
         DefaultSecurityGateway gateway = gateway(
                 (securityContext, operation, current) -> {
-                    assertEquals(OperationKind.METADATA_READ, operation);
+                    authorizationChecks.add(operation);
                     return AuthorizationDecision.allow();
                 },
                 allowPolicy(),
@@ -430,6 +510,9 @@ class DefaultSecurityGatewayTest {
         assertEquals("{\"tables\":[]}", result.value().json());
         assertEquals(1, metadataReads.get());
         assertEquals(0, queries.get());
+        assertEquals(
+                List.of(OperationKind.TOOL_EXECUTE, OperationKind.METADATA_READ),
+                authorizationChecks);
         assertEquals(OperationKind.METADATA_READ, events.get(0).operationKind());
         assertEquals(SecurityAuditOutcome.ALLOWED, events.get(0).outcome());
     }
@@ -549,6 +632,7 @@ class DefaultSecurityGatewayTest {
 
             @Override
             public GatewayResult<SampleQueryPreparation> prepareSample(ApprovedSamplePlan plan) {
+                assertEquals("gateway-test", plan.policyVersion().value());
                 return GatewayResult.success(new SampleQueryPreparation(
                         "post", "SELECT `id` FROM `post` LIMIT 3", 3, List.of("password")));
             }
@@ -568,6 +652,7 @@ class DefaultSecurityGatewayTest {
 
         assertTrue(result.success());
         assertEquals(3, approvedPlan.get().maxRows());
+        assertEquals("gateway-test", approvedPlan.get().policyVersion().value());
         assertEquals(5, approvedPlan.get().queryTimeoutSeconds());
         assertEquals("returned_rows", approvedPlan.get().resultSpec().rowCountField());
 
@@ -742,9 +827,26 @@ class DefaultSecurityGatewayTest {
     }
 
     private ToolAuthorizer allowAuthorizer() {
-        return (securityContext, operation, current) -> {
-            assertEquals(OperationKind.SQL_QUERY, operation);
-            return AuthorizationDecision.allow();
+        return (securityContext, operation, current) -> AuthorizationDecision.allow();
+    }
+
+    private PolicyEngine fixedPolicy(
+            PolicySnapshot fixedSnapshot,
+            AtomicInteger acquisitions) {
+        return new PolicyEngine() {
+            @Override
+            public PolicySnapshot acquireSnapshot() {
+                acquisitions.incrementAndGet();
+                return fixedSnapshot;
+            }
+
+            @Override
+            public AuthorizationDecision authorizeDataSource(
+                    SecurityContext securityContext,
+                    PolicySnapshot current) {
+                assertSame(fixedSnapshot, current);
+                return AuthorizationDecision.allow();
+            }
         };
     }
 

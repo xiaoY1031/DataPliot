@@ -134,7 +134,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
 
         ApprovedAnalysisQueryPlan plan;
         try {
-            plan = approvedAnalysisPlan(context, request, validatedQuery);
+            plan = approvedAnalysisPlan(context, snapshot, request, validatedQuery);
         } catch (RuntimeException e) {
             return deny(
                     context, expectedTool, snapshot, operation,
@@ -186,7 +186,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
         GatewayResult<MetadataResult> result;
         try {
             result = metadataExecutor.execute(new ApprovedMetadataPlan(
-                    context.dataSourceId(), request));
+                    context.dataSourceId(), snapshot.version(), request));
         } catch (RuntimeException e) {
             result = GatewayResult.failure(
                     "DATABASE_METADATA_ERROR",
@@ -217,6 +217,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
 
         ApprovedQueryPlan plan = new ApprovedQueryPlan(
                 context.dataSourceId(),
+                snapshot.version(),
                 validatedQuery,
                 MAX_ROWS,
                 QUERY_TIMEOUT_SECONDS,
@@ -226,11 +227,13 @@ public final class DefaultSecurityGateway implements SecurityGateway {
 
     private ApprovedAnalysisQueryPlan approvedAnalysisPlan(
             SecurityContext context,
+            PolicySnapshot snapshot,
             AnalysisQueryRequest request,
             ReadonlySqlValidator.ValidatedQuery validatedQuery) {
         if (request.purpose() == AnalysisQueryRequest.Purpose.PYTHON) {
             return new ApprovedAnalysisQueryPlan(
                     context.dataSourceId(),
+                    snapshot.version(),
                     validatedQuery,
                     request.purpose(),
                     pythonProperties.getMaxInputRows(),
@@ -239,6 +242,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
         }
         return new ApprovedAnalysisQueryPlan(
                 context.dataSourceId(),
+                snapshot.version(),
                 validatedQuery,
                 request.purpose(),
                 chartProperties.getMaxInputRows(),
@@ -271,7 +275,8 @@ public final class DefaultSecurityGateway implements SecurityGateway {
         GatewayResult<SampleQueryPreparation> preparation;
         try {
             preparation = metadataExecutor.prepareSample(new ApprovedSamplePlan(
-                    context.dataSourceId(), request.tableName(), request.sampleLimit()));
+                    context.dataSourceId(), snapshot.version(),
+                    request.tableName(), request.sampleLimit()));
         } catch (RuntimeException e) {
             preparation = GatewayResult.failure(
                     "SAMPLE_QUERY_ERROR",
@@ -304,6 +309,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
 
         ApprovedQueryPlan plan = new ApprovedQueryPlan(
                 context.dataSourceId(),
+                snapshot.version(),
                 validatedQuery,
                 prepared.limit(),
                 SAMPLE_QUERY_TIMEOUT_SECONDS,
@@ -364,11 +370,19 @@ public final class DefaultSecurityGateway implements SecurityGateway {
                     SecurityErrorCode.POLICY_UNAVAILABLE);
         }
 
-        AuthorizationDecision toolDecision = toolAuthorizer.authorize(context, operation, snapshot);
-        if (!toolDecision.allowed()) {
+        AuthorizationDecision toolEntryDecision = toolAuthorizer.authorize(
+                context, OperationKind.TOOL_EXECUTE, snapshot);
+        if (!toolEntryDecision.allowed()) {
+            return deny(
+                    context, expectedTool, snapshot, OperationKind.TOOL_EXECUTE,
+                    toolEntryDecision.denialReason());
+        }
+        AuthorizationDecision operationDecision = toolAuthorizer.authorize(
+                context, operation, snapshot);
+        if (!operationDecision.allowed()) {
             return deny(
                     context, expectedTool, snapshot, operation,
-                    toolDecision.denialReason());
+                    operationDecision.denialReason());
         }
         AuthorizationDecision resourceDecision = policyEngine.authorizeDataSource(context, snapshot);
         if (!resourceDecision.allowed()) {

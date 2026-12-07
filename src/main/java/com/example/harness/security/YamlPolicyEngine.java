@@ -27,6 +27,7 @@ public class YamlPolicyEngine implements PolicyEngine {
 
     private final ResourceLoader resourceLoader;
     private final String policyLocation;
+    private volatile PolicySnapshot currentSnapshot;
 
     public YamlPolicyEngine(
             ResourceLoader resourceLoader,
@@ -36,7 +37,21 @@ public class YamlPolicyEngine implements PolicyEngine {
     }
 
     @Override
-    public PolicySnapshot acquireSnapshot() {
+    public synchronized PolicySnapshot acquireSnapshot() {
+        try {
+            PolicySnapshot loaded = loadSnapshot();
+            currentSnapshot = loaded;
+            return loaded;
+        } catch (SecurityAccessException e) {
+            PolicySnapshot retained = currentSnapshot;
+            if (retained != null) {
+                return retained;
+            }
+            throw e;
+        }
+    }
+
+    private PolicySnapshot loadSnapshot() {
         if (policyLocation == null || policyLocation.isBlank()) {
             throw new SecurityAccessException(SecurityErrorCode.POLICY_UNAVAILABLE);
         }
@@ -111,28 +126,36 @@ public class YamlPolicyEngine implements PolicyEngine {
     private void validateDataSourceNode(Map<String, Object> node, String path) {
         rejectUnknownFields(node, Set.of("access", "databases"), path);
         parseAccess(node.get("access"));
-        validateNamedChildren(node.get("databases"), "tables", path + ".databases");
+        if (node.containsKey("databases")) {
+            Map<String, Object> databases = stringMap(
+                    node.get("databases"), path + ".databases");
+            if (!databases.isEmpty()) {
+                validateUnsupportedNamedChildren(
+                        databases, "tables", path + ".databases");
+                throw unsupported(path + ".databases 当前尚未实现");
+            }
+        }
     }
 
-    private void validateNamedChildren(Object value, String childField, String path) {
-        if (value == null) {
-            return;
-        }
-        Map<String, Object> children = stringMap(value, path);
+    private void validateUnsupportedNamedChildren(
+            Map<String, Object> children,
+            String childField,
+            String path) {
         for (Map.Entry<String, Object> child : children.entrySet()) {
-            Map<String, Object> childNode = stringMap(child.getValue(), path + "." + child.getKey());
+            String childPath = path + "." + child.getKey();
+            Map<String, Object> childNode = stringMap(child.getValue(), childPath);
             Set<String> allowedFields = childField == null
                     ? Set.of("access")
                     : Set.of("access", childField);
-            rejectUnknownFields(childNode, allowedFields, path + "." + child.getKey());
+            rejectUnknownFields(childNode, allowedFields, childPath);
             parseAccess(childNode.get("access"));
-            if (childField == null) {
-                continue;
-            }
-            if ("tables".equals(childField)) {
-                validateNamedChildren(childNode.get(childField), "columns", path + "." + child.getKey() + ".tables");
-            } else if ("columns".equals(childField)) {
-                validateNamedChildren(childNode.get(childField), null, path + "." + child.getKey() + ".columns");
+            if (childField != null && childNode.containsKey(childField)) {
+                Map<String, Object> descendants = stringMap(
+                        childNode.get(childField), childPath + "." + childField);
+                validateUnsupportedNamedChildren(
+                        descendants,
+                        "tables".equals(childField) ? "columns" : null,
+                        childPath + "." + childField);
             }
         }
     }
@@ -240,6 +263,12 @@ public class YamlPolicyEngine implements PolicyEngine {
     private SecurityAccessException invalid(String detail) {
         return new SecurityAccessException(
                 SecurityErrorCode.POLICY_INVALID,
+                new IllegalArgumentException(detail));
+    }
+
+    private SecurityAccessException unsupported(String detail) {
+        return new SecurityAccessException(
+                SecurityErrorCode.POLICY_FEATURE_UNSUPPORTED,
                 new IllegalArgumentException(detail));
     }
 }
