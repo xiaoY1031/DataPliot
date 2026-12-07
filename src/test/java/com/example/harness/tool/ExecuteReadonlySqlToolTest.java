@@ -4,6 +4,7 @@ import com.example.harness.security.AuthorizationDecision;
 import com.example.harness.security.PolicyEngine;
 import com.example.harness.security.PolicySnapshot;
 import com.example.harness.security.PolicyVersion;
+import com.example.harness.security.SnapshotId;
 import com.example.harness.security.gateway.ConfiguredDataSourceRegistry;
 import com.example.harness.security.gateway.DefaultSecurityGateway;
 import com.example.harness.security.gateway.MySqlQueryExecutor;
@@ -590,6 +591,8 @@ class ExecuteReadonlySqlToolTest {
             DatabaseResultSetMapper resultSetMapper) {
         PolicySnapshot snapshot = mock(PolicySnapshot.class);
         when(snapshot.version()).thenReturn(new PolicyVersion("sql-tool-test"));
+        when(snapshot.snapshotId()).thenReturn(
+                new SnapshotId("sha256:" + "0".repeat(64)));
         PolicyEngine policyEngine = new PolicyEngine() {
             @Override
             public PolicySnapshot acquireSnapshot() {

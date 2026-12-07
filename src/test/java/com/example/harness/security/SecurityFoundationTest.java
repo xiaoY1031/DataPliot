@@ -453,7 +453,11 @@ class SecurityFoundationTest {
         assertEquals(2, events.size());
         assertTrue(events.get(0).authorized());
         assertEquals("audit-v1", events.get(0).policyVersion());
+        assertTrue(events.get(0).snapshotId().matches("sha256:[0-9a-f]{64}"));
+        assertEquals(OperationKind.TOOL_EXECUTE, events.get(0).operationKind());
         assertFalse(events.get(1).authorized());
+        assertEquals(events.get(0).snapshotId(), events.get(1).snapshotId());
+        assertEquals(OperationKind.TOOL_EXECUTE, events.get(1).operationKind());
         assertEquals("SECURITY_PRINCIPAL_UNKNOWN", events.get(1).errorCode());
     }
 

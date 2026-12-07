@@ -1,6 +1,7 @@
 package com.example.harness.security.gateway;
 
 import com.example.harness.security.PolicyVersion;
+import com.example.harness.security.SnapshotId;
 import com.example.harness.tool.ReadonlySqlValidator;
 
 import java.util.Objects;
@@ -10,6 +11,7 @@ final class ApprovedAnalysisQueryPlan {
 
     private final String dataSourceId;
     private final PolicyVersion policyVersion;
+    private final SnapshotId snapshotId;
     private final ReadonlySqlValidator.ValidatedQuery query;
     private final AnalysisQueryRequest.Purpose purpose;
     private final int maxRows;
@@ -19,6 +21,7 @@ final class ApprovedAnalysisQueryPlan {
     ApprovedAnalysisQueryPlan(
             String dataSourceId,
             PolicyVersion policyVersion,
+            SnapshotId snapshotId,
             ReadonlySqlValidator.ValidatedQuery query,
             AnalysisQueryRequest.Purpose purpose,
             int maxRows,
@@ -26,6 +29,7 @@ final class ApprovedAnalysisQueryPlan {
             int queryTimeoutSeconds) {
         this.dataSourceId = Objects.requireNonNull(dataSourceId, "dataSourceId");
         this.policyVersion = Objects.requireNonNull(policyVersion, "policyVersion");
+        this.snapshotId = Objects.requireNonNull(snapshotId, "snapshotId");
         this.query = Objects.requireNonNull(query, "query");
         this.purpose = Objects.requireNonNull(purpose, "purpose");
         if (maxRows <= 0 || maxBytes <= 0 || queryTimeoutSeconds <= 0) {
@@ -42,6 +46,10 @@ final class ApprovedAnalysisQueryPlan {
 
     PolicyVersion policyVersion() {
         return policyVersion;
+    }
+
+    SnapshotId snapshotId() {
+        return snapshotId;
     }
 
     ReadonlySqlValidator.ValidatedQuery query() {

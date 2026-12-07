@@ -12,6 +12,7 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -34,6 +35,7 @@ public class YamlPolicyEngine implements PolicyEngine {
     private final ResourceLoader resourceLoader;
     private final String policyLocation;
     private final SecurityAuditLogger auditLogger;
+    private final Map<PolicyVersion, SnapshotId> snapshotIdsByVersion = new HashMap<>();
     private volatile PolicySnapshot currentSnapshot;
 
     @Autowired
@@ -56,6 +58,7 @@ public class YamlPolicyEngine implements PolicyEngine {
     public synchronized PolicySnapshot acquireSnapshot() {
         try {
             PolicySnapshot loaded = loadSnapshot();
+            validateVersionIdentity(loaded);
             currentSnapshot = loaded;
             return loaded;
         } catch (SecurityAccessException e) {
@@ -76,12 +79,22 @@ public class YamlPolicyEngine implements PolicyEngine {
                 || error == SecurityErrorCode.POLICY_FEATURE_UNSUPPORTED;
     }
 
+    private void validateVersionIdentity(PolicySnapshot candidate) {
+        SnapshotId knownSnapshotId = snapshotIdsByVersion.get(candidate.version());
+        if (knownSnapshotId != null && !knownSnapshotId.equals(candidate.snapshotId())) {
+            throw new SecurityAccessException(
+                    SecurityErrorCode.POLICY_VERSION_CONFLICT);
+        }
+        snapshotIdsByVersion.putIfAbsent(candidate.version(), candidate.snapshotId());
+    }
+
     private boolean recordPolicyLoadFailure(
             SecurityErrorCode error,
             PolicySnapshot retained) {
         try {
             auditLogger.recordPolicyLoadFailure(new PolicyLoadAuditEvent(
                     retained == null ? null : retained.version().value(),
+                    retained == null ? null : retained.snapshotId().value(),
                     Instant.now(),
                     error.code()));
             return true;

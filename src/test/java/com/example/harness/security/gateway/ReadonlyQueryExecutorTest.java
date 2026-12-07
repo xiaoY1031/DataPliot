@@ -109,6 +109,7 @@ class ReadonlyQueryExecutorTest {
         return executor.execute(new ApprovedAnalysisQueryPlan(
                 "default",
                 new com.example.harness.security.PolicyVersion("executor-test"),
+                new com.example.harness.security.SnapshotId("sha256:" + "0".repeat(64)),
                 validator.validate(sql),
                 AnalysisQueryRequest.Purpose.PYTHON,
                 maxRows,

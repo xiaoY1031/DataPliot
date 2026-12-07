@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -133,6 +134,49 @@ class DefaultSecurityGatewayTest {
         assertSame(current, checkedSnapshots.get(0));
         assertSame(current, checkedSnapshots.get(1));
         assertEquals("consistent-v1", approved.get().policyVersion().value());
+        assertEquals(current.snapshotId(), approved.get().snapshotId());
+    }
+
+    @Test
+    void consecutiveRequestsBindEachPlanToItsOwnSnapshotIdentity() {
+        PolicySnapshot first = SecurityTestSupport.snapshot(
+                "request-v1", "execute_readonly_sql",
+                Set.of(OperationKind.TOOL_EXECUTE, OperationKind.SQL_QUERY));
+        PolicySnapshot second = SecurityTestSupport.snapshot(
+                "request-v2", "execute_readonly_sql",
+                Set.of(OperationKind.TOOL_EXECUTE, OperationKind.SQL_QUERY,
+                        OperationKind.METADATA_READ));
+        AtomicInteger acquisitions = new AtomicInteger();
+        PolicyEngine policy = new PolicyEngine() {
+            @Override
+            public PolicySnapshot acquireSnapshot() {
+                return acquisitions.getAndIncrement() == 0 ? first : second;
+            }
+
+            @Override
+            public AuthorizationDecision authorizeDataSource(
+                    SecurityContext securityContext,
+                    PolicySnapshot current) {
+                return AuthorizationDecision.allow();
+            }
+        };
+        List<ApprovedQueryPlan> plans = new ArrayList<>();
+        DefaultSecurityGateway gateway = gateway(
+                new ExactToolAuthorizer(), policy, true,
+                plan -> {
+                    plans.add(plan);
+                    return GatewayResult.success(new TabularResult("{}"));
+                },
+                event -> { });
+
+        assertTrue(gateway.executeSql(context, request).success());
+        assertTrue(gateway.executeSql(context, request).success());
+
+        assertEquals(List.of(first.version(), second.version()),
+                plans.stream().map(ApprovedQueryPlan::policyVersion).toList());
+        assertEquals(List.of(first.snapshotId(), second.snapshotId()),
+                plans.stream().map(ApprovedQueryPlan::snapshotId).toList());
+        assertNotEquals(plans.get(0).snapshotId(), plans.get(1).snapshotId());
     }
 
     @Test
@@ -399,6 +443,34 @@ class DefaultSecurityGatewayTest {
     }
 
     @Test
+    void allowedDeniedAndExecutionFailedAuditEventsTrackSnapshotIdentity() {
+        Fixture allowed = fixture();
+        assertTrue(allowed.gateway.executeSql(context, request).success());
+        assertEquals(snapshot.version().value(), allowed.events.get(0).policyVersion());
+        assertEquals(snapshot.snapshotId().value(), allowed.events.get(0).snapshotId());
+
+        Fixture denied = fixture(
+                (securityContext, operation, current) -> AuthorizationDecision.deny(
+                        SecurityErrorCode.POLICY_DENIED),
+                allowPolicy(),
+                true,
+                event -> { });
+        assertEquals("SECURITY_POLICY_DENIED",
+                denied.gateway.executeSql(context, request).errorCode());
+        assertEquals(snapshot.version().value(), denied.events.get(0).policyVersion());
+        assertEquals(snapshot.snapshotId().value(), denied.events.get(0).snapshotId());
+
+        List<SecurityAuditEvent> failedEvents = new ArrayList<>();
+        DefaultSecurityGateway failed = gateway(
+                allowAuthorizer(), allowPolicy(), true,
+                plan -> GatewayResult.failure("QUERY_TIMEOUT", "timeout"),
+                failedEvents::add);
+        assertEquals("QUERY_TIMEOUT", failed.executeSql(context, request).errorCode());
+        assertEquals(List.of(snapshot.snapshotId().value(), snapshot.snapshotId().value()),
+                failedEvents.stream().map(SecurityAuditEvent::snapshotId).toList());
+    }
+
+    @Test
     void queryExecutorBoundaryAcceptsOnlyPackagePrivateApprovedPlan() {
         Method executeMethod = QueryExecutor.class.getDeclaredMethods()[0];
         Class<?> planType = executeMethod.getParameterTypes()[0];
@@ -409,6 +481,24 @@ class DefaultSecurityGatewayTest {
                 .noneMatch(constructor -> Modifier.isPublic(constructor.getModifiers())));
         assertTrue(java.util.Arrays.stream(QueryExecutor.class.getDeclaredMethods())
                 .noneMatch(method -> Set.of(method.getParameterTypes()).contains(String.class)));
+    }
+
+    @Test
+    void everyApprovedPlanStoresImmutablePolicyVersionAndSnapshotIdentity() throws Exception {
+        for (Class<?> planType : List.of(
+                ApprovedQueryPlan.class,
+                ApprovedMetadataPlan.class,
+                ApprovedSamplePlan.class,
+                ApprovedAnalysisQueryPlan.class)) {
+            var policyVersion = planType.getDeclaredField("policyVersion");
+            var snapshotId = planType.getDeclaredField("snapshotId");
+            assertTrue(Modifier.isPrivate(policyVersion.getModifiers()));
+            assertTrue(Modifier.isFinal(policyVersion.getModifiers()));
+            assertTrue(Modifier.isPrivate(snapshotId.getModifiers()));
+            assertTrue(Modifier.isFinal(snapshotId.getModifiers()));
+            assertEquals(PolicyVersion.class, policyVersion.getType());
+            assertEquals(com.example.harness.security.SnapshotId.class, snapshotId.getType());
+        }
     }
 
     @Test
@@ -461,6 +551,7 @@ class DefaultSecurityGatewayTest {
         assertTrue(result.success(), result.toString());
         assertEquals("default", approvedPlan.get().dataSourceId());
         assertEquals("gateway-test", approvedPlan.get().policyVersion().value());
+        assertEquals(snapshot.snapshotId(), approvedPlan.get().snapshotId());
         assertEquals(321, approvedPlan.get().maxRows());
         assertEquals(6543, approvedPlan.get().maxBytes());
         assertEquals(7, approvedPlan.get().queryTimeoutSeconds());
@@ -605,6 +696,7 @@ class DefaultSecurityGatewayTest {
                 metadataReads.incrementAndGet();
                 assertEquals("default", plan.dataSourceId());
                 assertEquals("gateway-test", plan.policyVersion().value());
+                assertEquals(snapshot.snapshotId(), plan.snapshotId());
                 assertEquals(MetadataRequest.Type.LIST_TABLES, plan.request().type());
                 return GatewayResult.success(new MetadataResult("{\"tables\":[]}"));
             }
@@ -758,6 +850,7 @@ class DefaultSecurityGatewayTest {
             @Override
             public GatewayResult<SampleQueryPreparation> prepareSample(ApprovedSamplePlan plan) {
                 assertEquals("gateway-test", plan.policyVersion().value());
+                assertEquals(snapshot.snapshotId(), plan.snapshotId());
                 return GatewayResult.success(new SampleQueryPreparation(
                         "post", "SELECT `id` FROM `post` LIMIT 3", 3, List.of("password")));
             }
@@ -778,6 +871,7 @@ class DefaultSecurityGatewayTest {
         assertTrue(result.success());
         assertEquals(3, approvedPlan.get().maxRows());
         assertEquals("gateway-test", approvedPlan.get().policyVersion().value());
+        assertEquals(snapshot.snapshotId(), approvedPlan.get().snapshotId());
         assertEquals(5, approvedPlan.get().queryTimeoutSeconds());
         assertEquals("returned_rows", approvedPlan.get().resultSpec().rowCountField());
 

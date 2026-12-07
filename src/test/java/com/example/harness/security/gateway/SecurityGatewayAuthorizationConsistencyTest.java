@@ -9,6 +9,7 @@ import com.example.harness.security.PolicySnapshot;
 import com.example.harness.security.SecurityContext;
 import com.example.harness.security.SecurityErrorCode;
 import com.example.harness.security.SecurityTestSupport;
+import com.example.harness.security.SnapshotId;
 import com.example.harness.tool.ChartGenerationProperties;
 import com.example.harness.tool.ExecuteReadonlySqlTool;
 import com.example.harness.tool.PythonAnalysisProperties;
@@ -26,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
@@ -72,6 +74,8 @@ class SecurityGatewayAuthorizationConsistencyTest {
         assertEquals(2, fixture.policyAcquisitions());
         assertEquals(1, fixture.databaseExecutionCount());
         assertEquals("gateway-v2", fixture.executedPolicyVersionValue());
+        assertEquals(gatewaySnapshot.snapshotId(), fixture.executedSnapshotIdValue());
+        assertNotEquals(entrySnapshot.snapshotId(), fixture.executedSnapshotIdValue());
     }
 
     private RaceFixture fixture(
@@ -81,6 +85,7 @@ class SecurityGatewayAuthorizationConsistencyTest {
                 toolExecutorSnapshot, gatewaySnapshot);
         AtomicInteger databaseExecutions = new AtomicInteger();
         AtomicReference<String> executedPolicyVersion = new AtomicReference<>();
+        AtomicReference<SnapshotId> executedSnapshotId = new AtomicReference<>();
         DefaultSecurityGateway gateway = new DefaultSecurityGateway(
                 policyEngine,
                 new ExactToolAuthorizer(),
@@ -89,6 +94,7 @@ class SecurityGatewayAuthorizationConsistencyTest {
                 plan -> {
                     databaseExecutions.incrementAndGet();
                     executedPolicyVersion.set(plan.policyVersion().value());
+                    executedSnapshotId.set(plan.snapshotId());
                     return GatewayResult.success(new TabularResult("{}"));
                 },
                 plan -> GatewayResult.failure("NOT_USED", "not used"),
@@ -118,7 +124,8 @@ class SecurityGatewayAuthorizationConsistencyTest {
                 toolExecutor,
                 policyEngine,
                 databaseExecutions,
-                executedPolicyVersion);
+                executedPolicyVersion,
+                executedSnapshotId);
     }
 
     private PolicySnapshot snapshot(String version, OperationKind... operations) {
@@ -157,7 +164,8 @@ class SecurityGatewayAuthorizationConsistencyTest {
             ToolExecutor toolExecutor,
             SequentialPolicyEngine policyEngine,
             AtomicInteger databaseExecutions,
-            AtomicReference<String> executedPolicyVersion) {
+            AtomicReference<String> executedPolicyVersion,
+            AtomicReference<SnapshotId> executedSnapshotId) {
 
         private ToolResult execute() {
             return toolExecutor.execute(
@@ -177,6 +185,10 @@ class SecurityGatewayAuthorizationConsistencyTest {
 
         private String executedPolicyVersionValue() {
             return executedPolicyVersion.get();
+        }
+
+        private SnapshotId executedSnapshotIdValue() {
+            return executedSnapshotId.get();
         }
     }
 }

@@ -11,6 +11,7 @@ public record SecurityAuditEvent(
         String requestId,
         OperationKind operationKind,
         String policyVersion,
+        String snapshotId,
         boolean authorized,
         Instant timestamp,
         String errorCode,
@@ -22,6 +23,7 @@ public record SecurityAuditEvent(
         dataSourceId = normalize(dataSourceId);
         requestId = normalize(requestId);
         policyVersion = normalize(policyVersion);
+        snapshotId = normalize(snapshotId);
         Objects.requireNonNull(operationKind, "operationKind");
         Objects.requireNonNull(timestamp, "timestamp");
         Objects.requireNonNull(outcome, "outcome");
@@ -45,6 +47,7 @@ public record SecurityAuditEvent(
             String requestId,
             OperationKind operationKind,
             String policyVersion,
+            String snapshotId,
             boolean authorized,
             Instant timestamp,
             String errorCode) {
@@ -55,6 +58,7 @@ public record SecurityAuditEvent(
                 requestId,
                 operationKind,
                 policyVersion,
+                snapshotId,
                 authorized,
                 timestamp,
                 errorCode,

@@ -190,7 +190,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
         GatewayResult<MetadataResult> result;
         try {
             result = metadataExecutor.execute(new ApprovedMetadataPlan(
-                    context.dataSourceId(), snapshot.version(), request));
+                    context.dataSourceId(), snapshot.version(), snapshot.snapshotId(), request));
         } catch (RuntimeException e) {
             result = GatewayResult.failure(
                     "DATABASE_METADATA_ERROR",
@@ -222,6 +222,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
         ApprovedQueryPlan plan = new ApprovedQueryPlan(
                 context.dataSourceId(),
                 snapshot.version(),
+                snapshot.snapshotId(),
                 validatedQuery,
                 MAX_ROWS,
                 QUERY_TIMEOUT_SECONDS,
@@ -238,6 +239,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
             return new ApprovedAnalysisQueryPlan(
                     context.dataSourceId(),
                     snapshot.version(),
+                    snapshot.snapshotId(),
                     validatedQuery,
                     request.purpose(),
                     pythonProperties.getMaxInputRows(),
@@ -247,6 +249,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
         return new ApprovedAnalysisQueryPlan(
                 context.dataSourceId(),
                 snapshot.version(),
+                snapshot.snapshotId(),
                 validatedQuery,
                 request.purpose(),
                 chartProperties.getMaxInputRows(),
@@ -279,7 +282,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
         GatewayResult<SampleQueryPreparation> preparation;
         try {
             preparation = metadataExecutor.prepareSample(new ApprovedSamplePlan(
-                    context.dataSourceId(), snapshot.version(),
+                    context.dataSourceId(), snapshot.version(), snapshot.snapshotId(),
                     request.tableName(), request.sampleLimit()));
         } catch (RuntimeException e) {
             preparation = GatewayResult.failure(
@@ -314,6 +317,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
         ApprovedQueryPlan plan = new ApprovedQueryPlan(
                 context.dataSourceId(),
                 snapshot.version(),
+                snapshot.snapshotId(),
                 validatedQuery,
                 prepared.limit(),
                 SAMPLE_QUERY_TIMEOUT_SECONDS,
@@ -589,6 +593,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
                 context == null ? null : context.requestId(),
                 operation,
                 snapshot == null ? null : snapshot.version().value(),
+                snapshot == null ? null : snapshot.snapshotId().value(),
                 authorized,
                 Instant.now(),
                 errorCode,

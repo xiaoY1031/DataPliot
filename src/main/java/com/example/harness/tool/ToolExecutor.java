@@ -220,6 +220,7 @@ public class ToolExecutor {
                 context == null ? null : context.requestId(),
                 operation,
                 snapshot == null ? null : snapshot.version().value(),
+                snapshot == null ? null : snapshot.snapshotId().value(),
                 authorized,
                 Instant.now(),
                 error == null ? null : error.code());

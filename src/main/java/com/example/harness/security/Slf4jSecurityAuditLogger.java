@@ -15,26 +15,30 @@ public class Slf4jSecurityAuditLogger implements SecurityAuditLogger {
         switch (event.outcome()) {
             case ALLOWED -> log.info(
                     "outcome=ALLOWED principal={} tool={} datasource={} requestId={} operation={} "
-                            + "policyVersion={} timestamp={}",
+                            + "policyVersion={} snapshotId={} timestamp={}",
                     event.principalId(), event.toolName(), event.dataSourceId(), event.requestId(),
-                    event.operationKind(), event.policyVersion(), event.timestamp());
+                    event.operationKind(), event.policyVersion(), event.snapshotId(), event.timestamp());
             case DENIED -> log.warn(
                     "outcome=DENIED principal={} tool={} datasource={} requestId={} operation={} "
-                            + "policyVersion={} errorCode={} timestamp={}",
+                            + "policyVersion={} snapshotId={} errorCode={} timestamp={}",
                     event.principalId(), event.toolName(), event.dataSourceId(), event.requestId(),
-                    event.operationKind(), event.policyVersion(), event.errorCode(), event.timestamp());
+                    event.operationKind(), event.policyVersion(), event.snapshotId(),
+                    event.errorCode(), event.timestamp());
             case EXECUTION_FAILED -> log.warn(
                     "outcome=EXECUTION_FAILED principal={} tool={} datasource={} requestId={} "
-                            + "operation={} policyVersion={} errorCode={} timestamp={}",
+                            + "operation={} policyVersion={} snapshotId={} errorCode={} timestamp={}",
                     event.principalId(), event.toolName(), event.dataSourceId(), event.requestId(),
-                    event.operationKind(), event.policyVersion(), event.errorCode(), event.timestamp());
+                    event.operationKind(), event.policyVersion(), event.snapshotId(),
+                    event.errorCode(), event.timestamp());
         }
     }
 
     @Override
     public void recordPolicyLoadFailure(PolicyLoadAuditEvent event) {
         log.warn(
-                "outcome=POLICY_LOAD_FAILED retainedPolicyVersion={} errorCode={} timestamp={}",
-                event.retainedPolicyVersion(), event.errorCode(), event.timestamp());
+                "outcome=POLICY_LOAD_FAILED retainedPolicyVersion={} retainedSnapshotId={} "
+                        + "errorCode={} timestamp={}",
+                event.retainedPolicyVersion(), event.retainedSnapshotId(),
+                event.errorCode(), event.timestamp());
     }
 }
