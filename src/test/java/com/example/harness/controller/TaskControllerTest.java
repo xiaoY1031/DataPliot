@@ -1,6 +1,8 @@
 package com.example.harness.controller;
 
 import com.example.harness.security.Principal;
+import com.example.harness.security.SecurityAccessException;
+import com.example.harness.security.SecurityErrorCode;
 import com.example.harness.task.TaskState;
 import com.example.harness.task.TaskStore;
 import com.example.harness.trace.ToolTraceRecorder;
@@ -9,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static com.example.harness.security.SecurityTestSupport.principal;
@@ -43,5 +47,22 @@ class TaskControllerTest {
                 () -> principal);
         ResponseEntity<?> response = controller.trace("missing");
         assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+    }
+
+    @Test
+    void rejectsTraceRequestWhenPrincipalResolutionFails() {
+        TaskController controller = new TaskController(
+                new ToolTraceRecorder(new ObjectMapper()),
+                new TaskStore(),
+                () -> {
+                    throw new SecurityAccessException(SecurityErrorCode.PRINCIPAL_UNKNOWN);
+                });
+
+        ResponseEntity<?> response = controller.trace("task-from-another-request");
+
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertEquals(
+                Map.of("error", "SECURITY_PRINCIPAL_UNKNOWN"),
+                response.getBody());
     }
 }

@@ -6,6 +6,9 @@ logging:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [turn:%X{turnId:-}] [task:%X{taskId:-}] [llm:%X{llmCallNo:-}] [%thread] %logger{36} - %msg%n%ex"
 
 spring:
+  profiles:
+    # 未显式指定 Profile 时保持本地开发体验；生产部署必须显式启用 production。
+    default: development
   datasource:
     url: "jdbc:mysql://${DATAPILOT_DB_HOST:localhost}:${DATAPILOT_DB_PORT:3306}/${DATAPILOT_DB_NAME:}"
     username: ${DATAPILOT_DB_USERNAME:}
@@ -36,8 +39,7 @@ harness:
 datapilot:
   skills-directory: ${DATAPILOT_SKILLS_DIR:skills}
   security:
-    # development 仅适用于当前未接入真实认证的本地环境；生产环境必须提供可信 PrincipalResolver。
-    identity-mode: ${DATAPILOT_IDENTITY_MODE:development}
+    # 仅在 development Profile 生效；production 必须接入 TrustedPrincipalSource。
     development-principal-id: ${DATAPILOT_DEVELOPMENT_PRINCIPAL_ID:development-local}
     default-data-source-id: ${DATAPILOT_DEFAULT_DATASOURCE_ID:default}
     policy-location: ${DATAPILOT_POLICY_LOCATION:classpath:datapilot-security-policy.yml}

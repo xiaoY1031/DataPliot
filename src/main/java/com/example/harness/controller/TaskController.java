@@ -2,6 +2,7 @@ package com.example.harness.controller;
 
 import com.example.harness.security.Principal;
 import com.example.harness.security.PrincipalResolver;
+import com.example.harness.security.SecurityAccessException;
 import com.example.harness.task.TaskStore;
 import com.example.harness.trace.ToolTraceRecorder;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -32,7 +33,13 @@ public class TaskController {
 
     @GetMapping("/api/trace/{taskId}")
     public ResponseEntity<?> trace(@PathVariable String taskId) {
-        Principal principal = principalResolver.resolvePrincipal();
+        final Principal principal;
+        try {
+            principal = principalResolver.resolvePrincipal();
+        } catch (SecurityAccessException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", e.error().code()));
+        }
         try {
             taskStore.require(taskId, principal);
         } catch (TaskStore.UnknownTaskException e) {

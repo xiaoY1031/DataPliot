@@ -3,6 +3,8 @@ package com.example.harness.controller;
 import com.example.harness.agent.AgentRuntime;
 import com.example.harness.security.Principal;
 import com.example.harness.security.PrincipalResolver;
+import com.example.harness.security.SecurityAccessException;
+import com.example.harness.security.SecurityErrorCode;
 import com.example.harness.task.TaskStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -10,6 +12,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -67,6 +70,24 @@ class ChatControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"message\":\"继续\"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void rejectsRequestWhenPrincipalResolutionFailsWithoutCallingRuntime() throws Exception {
+        AgentRuntime runtime = mock(AgentRuntime.class);
+        PrincipalResolver unavailableIdentity = () -> {
+            throw new SecurityAccessException(SecurityErrorCode.PRINCIPAL_UNKNOWN);
+        };
+
+        mockMvc(runtime, unavailableIdentity).perform(post("/api/chat")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"不能以默认身份继续\"}"))
+                .andExpect(status().isForbidden());
+
+        verify(runtime, never()).run(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any());
     }
 
     private MockMvc mockMvc(AgentRuntime runtime, PrincipalResolver principalResolver) {
