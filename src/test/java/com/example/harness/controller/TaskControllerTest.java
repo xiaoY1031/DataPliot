@@ -65,4 +65,26 @@ class TaskControllerTest {
                 Map.of("error", "SECURITY_PRINCIPAL_UNKNOWN"),
                 response.getBody());
     }
+
+    @Test
+    void rejectsAnotherPrincipalReadingAnExistingTaskTrace() {
+        ObjectMapper objectMapper = new ObjectMapper();
+        ToolTraceRecorder recorder = new ToolTraceRecorder(objectMapper);
+        Principal owner = principal("owner-a");
+        Principal other = principal("owner-b");
+        TaskStore store = new TaskStore();
+        TaskState task = store.create(owner, "private trace");
+        MDC.put("taskId", task.taskId());
+        try {
+            recorder.record("list_tables", "call-a", "{}", true, null, "{}", 1);
+        } finally {
+            MDC.clear();
+        }
+        TaskController controller = new TaskController(recorder, store, () -> other);
+
+        ResponseEntity<?> response = controller.trace(task.taskId());
+
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertEquals(Map.of("error", "SECURITY_TASK_ACCESS_DENIED"), response.getBody());
+    }
 }

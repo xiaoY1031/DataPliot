@@ -4,10 +4,21 @@ import com.example.harness.task.TaskState;
 import com.example.harness.task.TaskStore;
 import org.junit.jupiter.api.Test;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static com.example.harness.security.SecurityTestSupport.principal;
 
@@ -54,5 +65,97 @@ class AgentRuntimeTest {
         AgentRuntime runtime = new AgentRuntime(mock(AgentLoop.class), new TaskStore());
         assertThrows(TaskStore.UnknownTaskException.class,
                 () -> runtime.run(principal(), "missing", "继续"));
+    }
+
+    @Test
+    void rejectsAnotherPrincipalBeforeEnteringAgentLoop() {
+        TaskStore store = new TaskStore();
+        var owner = principal("owner-a");
+        var other = principal("owner-b");
+        TaskState task = store.create(owner, "私有任务");
+        AgentLoop loop = mock(AgentLoop.class);
+        AgentRuntime runtime = new AgentRuntime(loop, store);
+
+        assertThrows(TaskStore.TaskAccessDeniedException.class,
+                () -> runtime.run(other, task.taskId(), "越权继续"));
+
+        verifyNoInteractions(loop);
+        assertEquals(TaskState.Status.CREATED, task.status());
+    }
+
+    @Test
+    void serializesConcurrentRequestsForTheSameTask() throws Exception {
+        ObservingTaskStore store = new ObservingTaskStore();
+        var owner = principal("owner-a");
+        TaskState task = store.create(owner, "串行任务");
+        AgentLoop loop = mock(AgentLoop.class);
+        CountDownLatch firstEnteredLoop = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch secondEnteredLoop = new CountDownLatch(1);
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger maxActive = new AtomicInteger();
+        when(loop.run(eq(owner), eq(task), anyString())).thenAnswer(invocation -> {
+            String message = invocation.getArgument(2);
+            int current = active.incrementAndGet();
+            maxActive.accumulateAndGet(current, Math::max);
+            try {
+                if ("first".equals(message)) {
+                    firstEnteredLoop.countDown();
+                    await(releaseFirst);
+                } else {
+                    secondEnteredLoop.countDown();
+                }
+                return "answer-" + message;
+            } finally {
+                active.decrementAndGet();
+            }
+        });
+        AgentRuntime runtime = new AgentRuntime(loop, store);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+
+        try {
+            var first = workers.submit(() -> runtime.run(owner, task.taskId(), "first"));
+            assertTrue(firstEnteredLoop.await(2, TimeUnit.SECONDS));
+            var second = workers.submit(() -> runtime.run(owner, task.taskId(), "second"));
+            assertTrue(store.secondLockAttempt.await(2, TimeUnit.SECONDS));
+            assertFalse(secondEnteredLoop.await(200, TimeUnit.MILLISECONDS));
+
+            releaseFirst.countDown();
+            assertEquals("answer-first", first.get(2, TimeUnit.SECONDS).answer());
+            assertEquals("answer-second", second.get(2, TimeUnit.SECONDS).answer());
+        } finally {
+            releaseFirst.countDown();
+            workers.shutdownNow();
+        }
+
+        assertEquals(1, maxActive.get());
+        assertEquals(TaskState.Status.COMPLETED, task.status());
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(2, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("等待并发测试同步点超时");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static final class ObservingTaskStore extends TaskStore {
+        private final AtomicInteger lockAttempts = new AtomicInteger();
+        private final CountDownLatch secondLockAttempt = new CountDownLatch(1);
+
+        @Override
+        public <T> T withTaskLock(
+                String taskId,
+                com.example.harness.security.Principal principal,
+                TaskOperation<T> operation) {
+            if (lockAttempts.incrementAndGet() == 2) {
+                secondLockAttempt.countDown();
+            }
+            return super.withTaskLock(taskId, principal, operation);
+        }
     }
 }
