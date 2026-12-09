@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -163,6 +164,48 @@ class AgentLoopTest {
     }
 
     @Test
+    void failsImmediatelyWhenLlmRequestThrowsWithoutRetryingOrExecutingTools() {
+        Fixture fixture = fixture("模型异常");
+        when(fixture.client.complete(any())).thenThrow(
+                new IllegalStateException("upstream password=secret"));
+
+        var error = assertThrows(IllegalStateException.class,
+                () -> fixture.loop.run(fixture.principal, fixture.task, "模型异常"));
+
+        assertEquals("upstream password=secret", error.getMessage());
+        assertEquals(1, fixture.task.modelRequestCount());
+        verify(fixture.client, times(1)).complete(any());
+        verify(fixture.executor, never()).execute(
+                any(SecurityContext.class), any(), any(), any());
+    }
+
+    @Test
+    void rejectsBlankFinalContentWithoutRetrying() {
+        Fixture fixture = fixture("空回答");
+        when(fixture.client.complete(any())).thenReturn(response("  "));
+
+        var error = assertThrows(IllegalStateException.class,
+                () -> fixture.loop.run(fixture.principal, fixture.task, "空回答"));
+
+        assertEquals("模型 API 没有返回有效回答", error.getMessage());
+        assertEquals(1, fixture.task.modelRequestCount());
+        verify(fixture.client, times(1)).complete(any());
+    }
+
+    @Test
+    void rejectsNullLlmResponseWithoutRetrying() {
+        Fixture fixture = fixture("空响应");
+        when(fixture.client.complete(any())).thenReturn(null);
+
+        var error = assertThrows(IllegalStateException.class,
+                () -> fixture.loop.run(fixture.principal, fixture.task, "空响应"));
+
+        assertEquals("模型 API 没有返回有效回答", error.getMessage());
+        assertEquals(1, fixture.task.modelRequestCount());
+        verify(fixture.client, times(1)).complete(any());
+    }
+
+    @Test
     void entersFinalizationAfterTenRequestsAndCanReturnAnswer() {
         Fixture fixture = fixture("循环任务");
         AtomicInteger requestCount = new AtomicInteger();
@@ -213,17 +256,18 @@ class AgentLoopTest {
     }
 
     @Test
-    void rejectsToolCallReturnedDuringForcedFinalization() {
+    void stopsContinuousInvalidToolCallsAtForcedFinalization() {
         Fixture fixture = fixture("循环任务");
         when(fixture.client.complete(any())).thenReturn(toolCallResponse());
         when(fixture.executor.execute(any(SecurityContext.class), eq("call_1"), eq("get_project_info"), eq("{}")))
-                .thenReturn(ToolResult.success("项目信息"));
+                .thenReturn(ToolResult.failure("INVALID_ARGUMENTS", "参数无效"));
 
         var error = assertThrows(IllegalStateException.class,
                 () -> fixture.loop.run(fixture.principal, fixture.task, "循环任务"));
 
         assertEquals("模型在最终收尾调用中仍请求工具，未能生成最终答案", error.getMessage());
         assertEquals(15, fixture.task.modelRequestCount());
+        assertEquals(14, fixture.task.toolFailureCount());
         verify(fixture.client, times(15)).complete(any());
         verify(fixture.executor, times(14))
                 .execute(any(SecurityContext.class), eq("call_1"), eq("get_project_info"), eq("{}"));

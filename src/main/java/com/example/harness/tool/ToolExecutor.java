@@ -321,7 +321,10 @@ public class ToolExecutor {
                     ? ToolResult.failure("EXECUTION_ERROR", "工具没有返回执行结果")
                     : result;
         } catch (RuntimeException e) {
-            return ToolResult.failure("EXECUTION_ERROR", "工具执行失败：" + e.getMessage());
+            log.error("工具执行异常已转换 tool={} toolCallId={} exceptionType={}",
+                    invocation.name(), invocation.toolCallId(),
+                    e.getClass().getSimpleName());
+            return ToolResult.failure("EXECUTION_ERROR", "工具执行失败");
         }
     }
 

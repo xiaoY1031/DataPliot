@@ -549,6 +549,23 @@ class ExecuteReadonlySqlToolTest {
     }
 
     @Test
+    void reportsResultSetReadFailureAndReleasesJdbcResources() throws Exception {
+        prepareQuery();
+        defineColumns(new Column("id", Types.INTEGER, "INTEGER"));
+        when(resultSet.next()).thenThrow(
+                new SQLException("jdbc:mysql://private password=secret"));
+
+        ToolResult result = execute("SELECT id FROM post");
+
+        assertEquals("SQL_EXECUTION_ERROR", result.errorCode());
+        assertFalse(result.toModelContent().contains("private"));
+        assertFalse(result.toModelContent().contains("secret"));
+        verify(resultSet).close();
+        verify(statement).close();
+        verify(connection).close();
+    }
+
+    @Test
     void reportsDatabaseSyntaxErrorsSeparately() throws Exception {
         prepareConnectionOnly();
         when(connection.createStatement()).thenReturn(statement);

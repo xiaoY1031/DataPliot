@@ -7,10 +7,14 @@ import com.example.harness.tool.ListFilesTool;
 import com.example.harness.tool.ProjectInfoTool;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.HttpServerErrorException;
 
+import java.net.SocketTimeoutException;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -21,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class OpenAiCompatibleLlmClientTest {
@@ -210,6 +216,36 @@ class OpenAiCompatibleLlmClientTest {
                 () -> client.complete(new LlmRequest(List.of(), List.of())));
 
         assertEquals("请配置 LLM_API_KEY", error.getMessage());
+    }
+
+    @Test
+    void propagatesTransportTimeoutWithoutRetrying() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        OpenAiCompatibleLlmClient client = createClient(builder);
+
+        server.expect(requestTo("https://example.test/v1/chat/completions"))
+                .andRespond(withException(new SocketTimeoutException("read timed out")));
+
+        assertThrows(ResourceAccessException.class,
+                () -> client.complete(new LlmRequest(List.of(), List.of())));
+        server.verify();
+    }
+
+    @Test
+    void propagatesApiFailureWithoutRetrying() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        OpenAiCompatibleLlmClient client = createClient(builder);
+
+        server.expect(requestTo("https://example.test/v1/chat/completions"))
+                .andRespond(withStatus(HttpStatus.BAD_GATEWAY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"error\":\"upstream unavailable\"}"));
+
+        assertThrows(HttpServerErrorException.class,
+                () -> client.complete(new LlmRequest(List.of(), List.of())));
+        server.verify();
     }
 
     private OpenAiCompatibleLlmClient createClient(RestClient.Builder builder) {

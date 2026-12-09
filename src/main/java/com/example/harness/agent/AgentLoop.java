@@ -104,6 +104,9 @@ public class AgentLoop {
                             llmCallNo, elapsedMillis(llmStartedAt), e.getClass().getSimpleName());
                     throw e;
                 }
+                if (response == null) {
+                    throw new IllegalStateException("模型 API 没有返回有效回答");
+                }
                 contextManager.recordModelUsage(task, response.usage());
                 LlmMessage assistantMessage = response.assistantMessage();
                 List<LlmToolCall> toolCalls = assistantMessage.toolCalls();

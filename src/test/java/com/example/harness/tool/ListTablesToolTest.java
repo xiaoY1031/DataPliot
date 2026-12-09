@@ -8,6 +8,7 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.util.List;
 import java.util.Map;
 
@@ -151,6 +152,18 @@ class ListTablesToolTest {
         assertFalse(result.success());
         assertEquals("DATABASE_CONNECTION_ERROR", result.errorCode());
         assertFalse(result.toModelContent().contains("private"));
+        assertFalse(result.toModelContent().contains("secret"));
+    }
+
+    @Test
+    void reportsConnectionTimeoutAsStableConnectionFailure() throws Exception {
+        when(dataSource.getConnection()).thenThrow(
+                new SQLTimeoutException("private-host password=secret"));
+
+        ToolResult result = execute();
+
+        assertEquals("DATABASE_CONNECTION_ERROR", result.errorCode());
+        assertFalse(result.toModelContent().contains("private-host"));
         assertFalse(result.toModelContent().contains("secret"));
     }
 
