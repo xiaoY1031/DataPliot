@@ -524,11 +524,14 @@ public final class DefaultSecurityGateway implements SecurityGateway {
             result = GatewayResult.failure(
                     "DATABASE_EXECUTION_ERROR", "数据库执行器未返回结果");
         }
-        if (!result.success()) {
-            record(auditEvent(
-                    context, expectedTool, snapshot, operation,
-                    true, result.errorCode(), SecurityAuditOutcome.EXECUTION_FAILED));
-        }
+        record(auditEvent(
+                context, expectedTool, snapshot, operation,
+                true,
+                result.success() ? null : result.errorCode(),
+                result.success()
+                        ? SecurityAuditOutcome.ALLOWED
+                        : SecurityAuditOutcome.EXECUTION_FAILED,
+                SecurityAuditStage.GATEWAY_DATABASE_EXECUTION));
         return result;
     }
 
@@ -587,13 +590,33 @@ public final class DefaultSecurityGateway implements SecurityGateway {
             boolean authorized,
             String errorCode,
             SecurityAuditOutcome outcome) {
+        return auditEvent(
+                context,
+                expectedTool,
+                snapshot,
+                operation,
+                authorized,
+                errorCode,
+                outcome,
+                SecurityAuditStage.GATEWAY_DATABASE);
+    }
+
+    private SecurityAuditEvent auditEvent(
+            SecurityContext context,
+            String expectedTool,
+            PolicySnapshot snapshot,
+            OperationKind operation,
+            boolean authorized,
+            String errorCode,
+            SecurityAuditOutcome outcome,
+            SecurityAuditStage stage) {
         return new SecurityAuditEvent(
                 context == null ? null : context.principal().id(),
                 context == null ? expectedTool : context.toolName(),
                 context == null ? null : context.dataSourceId(),
                 context == null ? null : context.taskId(),
                 context == null ? null : context.requestId(),
-                SecurityAuditStage.GATEWAY_DATABASE,
+                stage,
                 operation,
                 snapshot == null ? null : snapshot.version().value(),
                 snapshot == null ? null : snapshot.snapshotId().value(),

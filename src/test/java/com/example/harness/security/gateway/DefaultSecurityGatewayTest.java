@@ -371,7 +371,9 @@ class DefaultSecurityGatewayTest {
 
         assertTrue(allowed.success());
         assertEquals("{}", allowed.value().json());
-        assertEquals(List.of(SecurityAuditOutcome.ALLOWED), success.events.stream()
+        assertEquals(List.of(
+                        SecurityAuditOutcome.ALLOWED,
+                        SecurityAuditOutcome.ALLOWED), success.events.stream()
                 .map(SecurityAuditEvent::outcome).toList());
         assertEquals("QUERY_TIMEOUT", failed.errorCode());
         assertEquals(1, executions.get());
@@ -561,7 +563,9 @@ class DefaultSecurityGatewayTest {
         assertEquals(6543, approvedPlan.get().maxBytes());
         assertEquals(7, approvedPlan.get().queryTimeoutSeconds());
         assertEquals(AnalysisQueryRequest.Purpose.PYTHON, approvedPlan.get().purpose());
-        assertEquals(List.of(SecurityAuditOutcome.ALLOWED), events.stream()
+        assertEquals(List.of(
+                        SecurityAuditOutcome.ALLOWED,
+                        SecurityAuditOutcome.ALLOWED), events.stream()
                 .map(SecurityAuditEvent::outcome).toList());
     }
 

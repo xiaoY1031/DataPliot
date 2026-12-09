@@ -3,7 +3,7 @@ package com.example.harness.security;
 import java.time.Instant;
 import java.util.Objects;
 
-/** 不包含 Tool 参数和查询结果的安全授权审计事件。 */
+/** 不包含 Tool 参数、SQL 和查询结果的安全审计事件。 */
 public record SecurityAuditEvent(
         String principalId,
         String toolName,

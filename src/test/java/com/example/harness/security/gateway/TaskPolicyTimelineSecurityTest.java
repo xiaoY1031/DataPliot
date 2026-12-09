@@ -76,16 +76,20 @@ class TaskPolicyTimelineSecurityTest {
         assertEquals(List.of(
                         SecurityAuditStage.TOOL_ENTRY,
                         SecurityAuditStage.GATEWAY_DATABASE,
+                        SecurityAuditStage.GATEWAY_DATABASE_EXECUTION,
                         SecurityAuditStage.TOOL_ENTRY,
-                        SecurityAuditStage.GATEWAY_DATABASE),
+                        SecurityAuditStage.GATEWAY_DATABASE,
+                        SecurityAuditStage.GATEWAY_DATABASE_EXECUTION),
                 events.stream().map(SecurityAuditEvent::stage).toList());
         assertTrue(events.stream().allMatch(event -> "task-shared".equals(event.taskId())));
-        assertEquals(List.of("request-v1", "request-v1", "request-v2", "request-v2"),
+        assertEquals(List.of(
+                        "request-v1", "request-v1", "request-v1",
+                        "request-v2", "request-v2", "request-v2"),
                 events.stream().map(SecurityAuditEvent::requestId).toList());
-        assertEquals(List.of("v1", "v1", "v2", "v2"),
+        assertEquals(List.of("v1", "v1", "v1", "v2", "v2", "v2"),
                 events.stream().map(SecurityAuditEvent::policyVersion).toList());
         assertEquals(plans.get(0).snapshotId().value(), events.get(1).snapshotId());
-        assertEquals(plans.get(1).snapshotId().value(), events.get(3).snapshotId());
+        assertEquals(plans.get(1).snapshotId().value(), events.get(4).snapshotId());
     }
 
     @Test
@@ -113,13 +117,13 @@ class TaskPolicyTimelineSecurityTest {
         assertEquals(SecurityErrorCode.POLICY_DENIED.code(), denied.errorCode());
         assertEquals(1, plans.size());
         assertEquals("v1", plans.get(0).policyVersion().value());
-        assertEquals(List.of("task-tightening", "task-tightening"),
+        assertEquals(List.of("task-tightening", "task-tightening", "task-tightening"),
                 events.stream().map(SecurityAuditEvent::taskId).toList());
-        assertEquals(List.of("v1", "v2"),
+        assertEquals(List.of("v1", "v1", "v2"),
                 events.stream().map(SecurityAuditEvent::policyVersion).toList());
-        assertNotEquals(events.get(0).snapshotId(), events.get(1).snapshotId());
-        assertEquals(SecurityAuditStage.GATEWAY_DATABASE, events.get(1).stage());
-        assertFalse(events.get(1).authorized());
+        assertNotEquals(events.get(0).snapshotId(), events.get(2).snapshotId());
+        assertEquals(SecurityAuditStage.GATEWAY_DATABASE, events.get(2).stage());
+        assertFalse(events.get(2).authorized());
     }
 
     @Test
@@ -148,7 +152,7 @@ class TaskPolicyTimelineSecurityTest {
         assertEquals(1, plans.size());
         assertEquals("v2", plans.get(0).policyVersion().value());
         assertEquals(plans.get(0).snapshotId().value(), events.get(1).snapshotId());
-        assertEquals(List.of("v1", "v2"),
+        assertEquals(List.of("v1", "v2", "v2"),
                 events.stream().map(SecurityAuditEvent::policyVersion).toList());
         assertTrue(events.stream().allMatch(event -> "task-relaxing".equals(event.taskId())));
     }

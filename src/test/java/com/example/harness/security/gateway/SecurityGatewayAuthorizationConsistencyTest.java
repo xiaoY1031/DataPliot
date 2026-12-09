@@ -83,12 +83,16 @@ class SecurityGatewayAuthorizationConsistencyTest {
         assertEquals("gateway-v2", fixture.executedPolicyVersionValue());
         assertEquals(gatewaySnapshot.snapshotId(), fixture.executedSnapshotIdValue());
         assertNotEquals(entrySnapshot.snapshotId(), fixture.executedSnapshotIdValue());
-        assertEquals(List.of(SecurityAuditStage.TOOL_ENTRY, SecurityAuditStage.GATEWAY_DATABASE),
+        assertEquals(List.of(
+                        SecurityAuditStage.TOOL_ENTRY,
+                        SecurityAuditStage.GATEWAY_DATABASE,
+                        SecurityAuditStage.GATEWAY_DATABASE_EXECUTION),
                 fixture.events().stream().map(SecurityAuditEvent::stage).toList());
         assertTrue(fixture.events().stream()
                 .allMatch(event -> "race-task".equals(event.taskId())));
         assertEquals(entrySnapshot.snapshotId().value(), fixture.events().get(0).snapshotId());
         assertEquals(gatewaySnapshot.snapshotId().value(), fixture.events().get(1).snapshotId());
+        assertEquals(gatewaySnapshot.snapshotId().value(), fixture.events().get(2).snapshotId());
     }
 
     private RaceFixture fixture(
