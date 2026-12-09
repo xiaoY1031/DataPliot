@@ -111,6 +111,27 @@ public final class SecurityTestSupport {
                 Instant.now());
     }
 
+    public static PolicySnapshot snapshot(
+            String version,
+            Map<String, Set<OperationKind>> operationsByTool) {
+        Set<String> tools = Set.copyOf(operationsByTool.keySet());
+        Set<PolicySnapshot.AuthorizationGrant> grants = operationsByTool.entrySet().stream()
+                .flatMap(entry -> entry.getValue().stream()
+                        .map(operation -> new PolicySnapshot.AuthorizationGrant(
+                                PRINCIPAL_ID,
+                                entry.getKey(),
+                                DATA_SOURCE_ID,
+                                operation)))
+                .collect(Collectors.toUnmodifiableSet());
+        return new PolicySnapshot(
+                new PolicyVersion(version),
+                Set.of(PRINCIPAL_ID),
+                tools,
+                Map.of(DATA_SOURCE_ID, PolicyAccess.ALLOW),
+                grants,
+                Instant.now());
+    }
+
     private static PolicySnapshot snapshot(ToolRegistry registry) {
         Set<String> tools = registry.listDefinitions().stream()
                 .map(definition -> definition.name())
