@@ -38,6 +38,27 @@ public class Slf4jSecurityAuditLogger implements SecurityAuditLogger {
     }
 
     @Override
+    public void recordArtifact(ArtifactSecurityAuditEvent event) {
+        switch (event.outcome()) {
+            case ALLOWED -> log.info(
+                    "outcome=ALLOWED resourceType=ARTIFACT artifactId={} principal={} taskId={} "
+                            + "requestId={} operation={} timestamp={}",
+                    event.artifactId(), event.principalId(), event.taskId(), event.requestId(),
+                    event.operation(), event.timestamp());
+            case DENIED -> log.warn(
+                    "outcome=DENIED resourceType=ARTIFACT artifactId={} principal={} taskId={} "
+                            + "requestId={} operation={} errorCode={} timestamp={}",
+                    event.artifactId(), event.principalId(), event.taskId(), event.requestId(),
+                    event.operation(), event.errorCode(), event.timestamp());
+            case EXECUTION_FAILED -> log.warn(
+                    "outcome=EXECUTION_FAILED resourceType=ARTIFACT artifactId={} principal={} "
+                            + "taskId={} requestId={} operation={} errorCode={} timestamp={}",
+                    event.artifactId(), event.principalId(), event.taskId(), event.requestId(),
+                    event.operation(), event.errorCode(), event.timestamp());
+        }
+    }
+
+    @Override
     public void recordPolicyLoadFailure(PolicyLoadAuditEvent event) {
         log.warn(
                 "outcome=POLICY_LOAD_FAILED retainedPolicyVersion={} retainedSnapshotId={} "

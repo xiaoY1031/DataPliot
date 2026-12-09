@@ -1,5 +1,11 @@
 package com.example.harness.tool;
 
+import com.example.harness.security.ArtifactAccessContext;
+import com.example.harness.security.Principal;
+import com.example.harness.security.SecurityAuditLogger;
+import com.example.harness.security.SecurityContext;
+import com.example.harness.task.TaskState;
+import com.example.harness.task.TaskStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterEach;
 
@@ -10,6 +16,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.example.harness.security.SecurityTestSupport.principal;
 
 class ChartArtifactStoreTest {
 
@@ -32,14 +39,20 @@ class ChartArtifactStoreTest {
     void savesAndReadsArtifactByOpaqueId() throws Exception {
         ChartGenerationProperties properties = new ChartGenerationProperties();
         properties.setOutputDirectory(temporaryDirectory.toString());
-        ChartArtifactStore store = new ChartArtifactStore(properties);
+        TaskStore tasks = new TaskStore();
+        Principal principal = principal("artifact-owner");
+        TaskState task = tasks.create(principal, "chart");
+        ChartArtifactStore store = new ChartArtifactStore(properties, tasks, auditLogger());
         byte[] bytes = new byte[]{1, 2, 3};
 
-        ChartArtifactStore.ChartArtifact artifact = store.save(bytes, 100, 50);
+        ChartArtifactStore.ChartArtifact artifact = store.save(
+                context(principal, task.taskId(), "create-request"), bytes, 100, 50);
 
         assertTrue(artifact.id().matches("[0-9a-f-]{36}"));
-        assertArrayEquals(bytes, store.read(artifact.id()).orElseThrow().bytes());
-        assertTrue(store.read("../secret").isEmpty());
+        assertArrayEquals(bytes, store.read(
+                artifact.id(), ArtifactAccessContext.authenticated(principal)).orElseThrow().bytes());
+        assertTrue(store.read(
+                "../secret", ArtifactAccessContext.authenticated(principal)).isEmpty());
     }
 
     @Test
@@ -51,9 +64,28 @@ class ChartArtifactStoreTest {
         properties.setOutputDirectory(temporaryDirectory.toString());
         properties.setRetentionHours(1);
 
-        ChartArtifactStore store = new ChartArtifactStore(properties);
+        ChartArtifactStore store = new ChartArtifactStore(
+                properties, new TaskStore(), auditLogger());
         store.cleanup();
 
         assertTrue(Files.exists(unrelated));
+    }
+
+    private SecurityContext context(Principal principal, String taskId, String requestId) {
+        return new SecurityContext(
+                principal, "generate_chart", "default", taskId, requestId);
+    }
+
+    private SecurityAuditLogger auditLogger() {
+        return new SecurityAuditLogger() {
+            @Override
+            public void record(com.example.harness.security.SecurityAuditEvent event) {
+            }
+
+            @Override
+            public void recordArtifact(
+                    com.example.harness.security.ArtifactSecurityAuditEvent event) {
+            }
+        };
     }
 }

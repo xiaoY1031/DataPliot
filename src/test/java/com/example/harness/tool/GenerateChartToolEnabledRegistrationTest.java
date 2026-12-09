@@ -6,7 +6,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
-@SpringBootTest(properties = {"datapilot.chart.enabled=true", "datapilot.python.executable="})
+@SpringBootTest(properties = {
+        "datapilot.chart.enabled=true",
+        "datapilot.python.executable=",
+        "datapilot.chart.output-directory=target/chart-registration-test"
+})
 class GenerateChartToolEnabledRegistrationTest {
     @Autowired ToolRegistry toolRegistry;
     @Test void registersChartToolEvenWhenInterpreterNeedsConfiguration() {

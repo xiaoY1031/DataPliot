@@ -3,12 +3,13 @@ package com.example.harness.tool;
 import com.example.harness.security.gateway.AnalysisDataset;
 import com.example.harness.security.gateway.GatewayResult;
 import com.example.harness.security.gateway.SecurityGateway;
+import com.example.harness.security.SecurityContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -77,10 +78,11 @@ class GenerateChartToolTest {
                 new ChartGenerationRunner.ChartRunResult(
                         new byte[]{1, 2, 3}, 1200, 720, List.of(), 19));
         Instant now = Instant.now();
-        when(artifactStore.save(any(), anyInt(), anyInt())).thenReturn(
+        when(artifactStore.save(any(), any(), anyInt(), anyInt())).thenReturn(
                 new ChartArtifactStore.ChartArtifact(
                         "123e4567-e89b-12d3-a456-426614174000",
-                        Path.of("chart.png"), 1200, 720, 3, now, now.plusSeconds(3600)));
+                        "development-local", "test-task", "request-chart",
+                        1200, 720, 3, now, now.plusSeconds(3600)));
 
         ToolResult result = execute(
                 "SELECT type_name, COUNT(*) shop_count FROM shops GROUP BY type_name",
@@ -96,6 +98,12 @@ class GenerateChartToolTest {
         assertTrue(content.path("data").path("complete").asBoolean());
         assertEquals(8, content.path("timing").path("queryMs").asLong());
         assertEquals(19, content.path("timing").path("renderMs").asLong());
+        ArgumentCaptor<SecurityContext> contextCaptor =
+                ArgumentCaptor.forClass(SecurityContext.class);
+        verify(artifactStore).save(contextCaptor.capture(), any(), anyInt(), anyInt());
+        assertEquals("development-local", contextCaptor.getValue().principal().id());
+        assertEquals("test-task", contextCaptor.getValue().taskId());
+        assertEquals("generate_chart", contextCaptor.getValue().toolName());
     }
 
     @Test

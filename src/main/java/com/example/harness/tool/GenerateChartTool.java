@@ -85,7 +85,7 @@ public class GenerateChartTool implements AgentTool {
             ChartDataValidator.ValidatedChart validated = dataValidator.validate(dataset.json(), spec);
             ChartGenerationRunner.ChartRunResult run = chartRunner.run(dataset.json(), validated);
             ChartArtifactStore.ChartArtifact artifact = artifactStore.save(
-                    run.png(), run.width(), run.height());
+                    context, run.png(), run.width(), run.height());
             String url = "/api/artifacts/charts/" + artifact.id();
             ObjectNode output = objectMapper.createObjectNode();
             ObjectNode artifactNode = output.putObject("artifact");
