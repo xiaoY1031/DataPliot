@@ -43,6 +43,10 @@ datapilot:
     development-principal-id: ${DATAPILOT_DEVELOPMENT_PRINCIPAL_ID:development-local}
     default-data-source-id: ${DATAPILOT_DEFAULT_DATASOURCE_ID:default}
     policy-location: ${DATAPILOT_POLICY_LOCATION:classpath:datapilot-security-policy.yml}
+  python:
+    # 默认关闭。Development 可显式启用宿主机本地进程模式；Production 必须使用安全执行后端。
+    enabled: ${DATAPILOT_PYTHON_ENABLED:false}
+    executable: ${DATAPILOT_PYTHON_EXECUTABLE:}
   database:
     query:
       max-result-bytes: ${DATAPILOT_DB_MAX_RESULT_BYTES:262144}

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -24,20 +25,24 @@ public class ChartGenerationRunner {
     private static final byte[] PNG_SIGNATURE = new byte[]{
             (byte) 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a};
 
-    private final PythonProcessRunner processRunner;
+    private final ObjectProvider<PythonExecutionBackend> executionBackends;
     private final ChartGenerationProperties properties;
     private final ObjectMapper objectMapper;
 
     public ChartGenerationRunner(
-            PythonProcessRunner processRunner,
+            ObjectProvider<PythonExecutionBackend> executionBackends,
             ChartGenerationProperties properties,
             ObjectMapper objectMapper) {
-        this.processRunner = processRunner;
+        this.executionBackends = executionBackends;
         this.properties = properties;
         this.objectMapper = objectMapper;
     }
 
     public void verifyAvailable() throws ChartGenerationException {
+        requireAvailableBackend();
+    }
+
+    private PythonExecutionBackend requireAvailableBackend() throws ChartGenerationException {
         if (properties.getTimeoutSeconds() <= 0
                 || properties.getQueryTimeoutSeconds() <= 0
                 || properties.getMaxInputRows() <= 0
@@ -50,8 +55,19 @@ public class ChartGenerationRunner {
             throw new ChartGenerationException(
                     "CHART_CONFIGURATION_INVALID", "图表生成的超时和输入输出限制必须大于 0。");
         }
+        List<PythonExecutionBackend> eligible = executionBackends.orderedStream()
+                .filter(backend -> backend.supports(
+                        PythonExecutionTrustLevel.FIXED_APPLICATION_SCRIPT))
+                .toList();
+        if (eligible.size() != 1) {
+            throw new ChartGenerationException(
+                    "PYTHON_EXECUTION_BACKEND_UNAVAILABLE",
+                    "图表生成没有可用的安全执行后端。");
+        }
+        PythonExecutionBackend executionBackend = eligible.get(0);
         try {
-            processRunner.verifyInterpreterAvailable();
+            executionBackend.verifyAvailable(PythonExecutionTrustLevel.FIXED_APPLICATION_SCRIPT);
+            return executionBackend;
         } catch (PythonProcessException e) {
             throw new ChartGenerationException(e.errorCode(), e.getMessage());
         }
@@ -59,7 +75,7 @@ public class ChartGenerationRunner {
 
     public ChartRunResult run(byte[] datasetJson, ChartDataValidator.ValidatedChart chart)
             throws ChartGenerationException {
-        verifyAvailable();
+        PythonExecutionBackend executionBackend = requireAvailableBackend();
         try {
             ObjectNode request = objectMapper.createObjectNode();
             request.set("dataset", objectMapper.readTree(datasetJson));
@@ -75,7 +91,8 @@ public class ChartGenerationRunner {
                     properties.getMaxStdoutBytes(),
                     properties.getMaxStderrBytes(),
                     Map.of("chart.png", properties.getMaxImageBytes()));
-            PythonProcessResult process = processRunner.execute(spec, requestBytes);
+            PythonProcessResult process = executionBackend.execute(
+                    PythonExecutionTrustLevel.FIXED_APPLICATION_SCRIPT, spec, requestBytes);
             if (process.exitCode() != 0) {
                 throw classifyFailure(process.stderr());
             }

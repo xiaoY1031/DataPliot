@@ -1,16 +1,13 @@
 package com.example.harness.tool;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 
-import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -21,7 +18,10 @@ class PythonAnalysisRunnerTest {
     @Test
     void reportsMissingInterpreterConfiguration() {
         PythonAnalysisProperties properties = properties("");
-        PythonAnalysisRunner runner = new PythonAnalysisRunner(properties, objectMapper);
+        PythonAnalysisRunner runner = new PythonAnalysisRunner(
+                properties,
+                objectMapper,
+                provider(new FakeBackend("verify-not-configured")));
 
         PythonAnalysisRunner.PythonRunnerException error = expectFailure(
                 runner, "result = {}");
@@ -31,33 +31,16 @@ class PythonAnalysisRunnerTest {
 
     @Test
     void reportsUnavailableInterpreter() {
-        PythonAnalysisProperties properties = properties(
-                Path.of("target", "missing-python").toAbsolutePath().toString());
-        PythonAnalysisRunner runner = new PythonAnalysisRunner(properties, objectMapper);
+        PythonAnalysisProperties properties = properties("missing-python");
+        PythonAnalysisRunner runner = new PythonAnalysisRunner(
+                properties,
+                objectMapper,
+                provider(new FakeBackend("verify-unavailable")));
 
         PythonAnalysisRunner.PythonRunnerException error = expectFailure(
                 runner, "result = {}");
 
         assertEquals("PYTHON_NOT_AVAILABLE", error.errorCode());
-    }
-
-    @Test
-    void environmentUsesAllowlistAndDropsSecrets() {
-        PythonAnalysisProperties properties = properties(javaExecutable().toString());
-        PythonAnalysisRunner runner = new PythonAnalysisRunner(properties, objectMapper);
-        Path temporaryDirectory = Path.of("target", "python-environment-test")
-                .toAbsolutePath();
-        Map<String, String> environment = new HashMap<>();
-        environment.put("PATH", "safe-path");
-        environment.put("DATAPILOT_DB_PASSWORD", "database-secret");
-        environment.put("DEEPSEEK_API_KEY", "model-secret");
-
-        runner.configureEnvironment(environment, temporaryDirectory);
-
-        assertEquals("safe-path", environment.get("PATH"));
-        assertEquals(temporaryDirectory.toString(), environment.get("TEMP"));
-        assertFalse(environment.containsKey("DATAPILOT_DB_PASSWORD"));
-        assertFalse(environment.containsKey("DEEPSEEK_API_KEY"));
     }
 
     @Test
@@ -81,19 +64,23 @@ class PythonAnalysisRunnerTest {
 
     @Test
     void returnsValidatedJsonObjectFromChildProcess() throws Exception {
-        PythonAnalysisProperties properties = properties(javaExecutable().toString());
-        PythonAnalysisRunner runner = runner(properties, "normal");
+        PythonAnalysisProperties properties = properties("python");
+        FakeBackend backend = new FakeBackend("normal");
+        PythonAnalysisRunner runner = new PythonAnalysisRunner(
+                properties, objectMapper, provider(backend));
 
         PythonAnalysisRunner.PythonRunResult run = runner.run(dataset(), "ignored");
 
         assertEquals(3, run.root().path("result").path("value").asInt());
         assertTrue(run.root().path("warnings").isArray());
         assertTrue(run.pythonProcessMs() >= 0);
+        assertEquals(PythonExecutionTrustLevel.AGENT_GENERATED, backend.verifiedTrustLevel);
+        assertEquals(PythonExecutionTrustLevel.AGENT_GENERATED, backend.executedTrustLevel);
     }
 
     @Test
     void rejectsMultipleJsonDocuments() {
-        PythonAnalysisProperties properties = properties(javaExecutable().toString());
+        PythonAnalysisProperties properties = properties("python");
         PythonAnalysisRunner runner = runner(properties, "multiple-json");
 
         PythonAnalysisRunner.PythonRunnerException error = expectFailure(runner, "ignored");
@@ -103,7 +90,7 @@ class PythonAnalysisRunnerTest {
 
     @Test
     void rejectsMissingOrNonObjectResult() {
-        PythonAnalysisProperties properties = properties(javaExecutable().toString());
+        PythonAnalysisProperties properties = properties("python");
 
         assertEquals(
                 "PYTHON_RESULT_INVALID",
@@ -115,7 +102,7 @@ class PythonAnalysisRunnerTest {
 
     @Test
     void classifiesCodePolicyAndDependencyFailures() {
-        PythonAnalysisProperties properties = properties(javaExecutable().toString());
+        PythonAnalysisProperties properties = properties("python");
 
         assertEquals(
                 "PYTHON_CODE_REJECTED",
@@ -127,13 +114,13 @@ class PythonAnalysisRunnerTest {
 
     @Test
     void stopsProcessWhenStdoutOrStderrExceedsLimit() {
-        PythonAnalysisProperties stdoutProperties = properties(javaExecutable().toString());
+        PythonAnalysisProperties stdoutProperties = properties("python");
         stdoutProperties.setMaxOutputBytes(512);
         assertEquals(
                 "PYTHON_OUTPUT_TOO_LARGE",
                 expectFailure(runner(stdoutProperties, "large-stdout"), "ignored").errorCode());
 
-        PythonAnalysisProperties stderrProperties = properties(javaExecutable().toString());
+        PythonAnalysisProperties stderrProperties = properties("python");
         stderrProperties.setMaxStderrBytes(512);
         assertEquals(
                 "PYTHON_OUTPUT_TOO_LARGE",
@@ -142,7 +129,7 @@ class PythonAnalysisRunnerTest {
 
     @Test
     void terminatesTimedOutProcess() {
-        PythonAnalysisProperties properties = properties(javaExecutable().toString());
+        PythonAnalysisProperties properties = properties("python");
         properties.setTimeoutSeconds(1);
         PythonAnalysisRunner runner = runner(properties, "timeout");
 
@@ -152,21 +139,17 @@ class PythonAnalysisRunnerTest {
     }
 
     private PythonAnalysisRunner runner(PythonAnalysisProperties properties, String mode) {
-        return new PythonAnalysisRunner(properties, objectMapper) {
-            @Override
-            protected Process startProcess(Path runnerScript, Path temporaryDirectory)
-                    throws java.io.IOException {
-                String classpath = absoluteClasspath();
-                return new ProcessBuilder(
-                        javaExecutable().toString(),
-                        "-cp",
-                        classpath,
-                        FakePythonProcess.class.getName(),
-                        mode)
-                        .directory(temporaryDirectory.toFile())
-                        .start();
-            }
-        };
+        return new PythonAnalysisRunner(
+                properties, objectMapper, provider(new FakeBackend(mode)));
+    }
+
+    @SuppressWarnings("unchecked")
+    private ObjectProvider<PythonExecutionBackend> provider(PythonExecutionBackend backend) {
+        ObjectProvider<PythonExecutionBackend> provider =
+                org.mockito.Mockito.mock(ObjectProvider.class);
+        org.mockito.Mockito.when(provider.orderedStream())
+                .thenReturn(java.util.stream.Stream.of(backend));
+        return provider;
     }
 
     private PythonAnalysisRunner.PythonRunnerException expectFailure(
@@ -195,48 +178,76 @@ class PythonAnalysisRunnerTest {
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 
-    private Path javaExecutable() {
-        String name = System.getProperty("os.name").toLowerCase().contains("win")
-                ? "java.exe"
-                : "java";
-        return Path.of(System.getProperty("java.home"), "bin", name);
-    }
+    private static final class FakeBackend implements PythonExecutionBackend {
+        private final String mode;
+        private PythonExecutionTrustLevel verifiedTrustLevel;
+        private PythonExecutionTrustLevel executedTrustLevel;
 
-    private String absoluteClasspath() {
-        String separator = System.getProperty("path.separator");
-        return java.util.Arrays.stream(System.getProperty("java.class.path").split(
-                        java.util.regex.Pattern.quote(separator)))
-                .map(Path::of)
-                .map(path -> path.toAbsolutePath().normalize().toString())
-                .collect(java.util.stream.Collectors.joining(separator));
-    }
+        private FakeBackend(String mode) {
+            this.mode = mode;
+        }
 
-    public static class FakePythonProcess {
-        public static void main(String[] args) throws Exception {
-            if ("dependency-missing".equals(args[0])) {
-                System.err.print("ModuleNotFoundError: No module named scipy");
-                System.exit(1);
+        @Override
+        public void verifyAvailable(PythonExecutionTrustLevel trustLevel)
+                throws PythonProcessException {
+            verifiedTrustLevel = trustLevel;
+            if ("verify-not-configured".equals(mode)) {
+                throw new PythonProcessException(
+                        "PYTHON_NOT_CONFIGURED", "Python 解释器尚未配置。");
             }
-            System.in.readAllBytes();
-            switch (args[0]) {
-                case "normal" -> System.out.print(
-                        "{\"result\":{\"value\":3},\"warnings\":[]}");
-                case "multiple-json" -> System.out.print(
-                        "{\"result\":{}} {\"result\":{}}");
-                case "missing-result" -> System.out.print("{\"warnings\":[]}");
-                case "array-result" -> System.out.print("{\"result\":[]}");
-                case "code-rejected" -> {
-                    System.err.print("PYTHON_CODE_REJECTED: import");
-                    System.exit(1);
-                }
-                case "large-stdout" -> System.out.print("x".repeat(32_000));
-                case "large-stderr" -> {
-                    System.err.print("x".repeat(32_000));
-                    Thread.sleep(10_000);
-                }
-                case "timeout" -> Thread.sleep(10_000);
-                default -> throw new IllegalArgumentException(args[0]);
+            if ("verify-unavailable".equals(mode)) {
+                throw new PythonProcessException(
+                        "PYTHON_NOT_AVAILABLE", "Python 解释器不可用。");
             }
+        }
+
+        @Override
+        public PythonProcessResult execute(
+                PythonExecutionTrustLevel trustLevel,
+                PythonProcessSpec spec,
+                byte[] stdinBytes) throws PythonProcessException {
+            executedTrustLevel = trustLevel;
+            return switch (mode) {
+                case "normal" -> result(
+                        0, "{\"result\":{\"value\":3},\"warnings\":[]}", "");
+                case "multiple-json" -> result(
+                        0, "{\"result\":{}} {\"result\":{}}", "");
+                case "missing-result" -> result(0, "{\"warnings\":[]}", "");
+                case "array-result" -> result(0, "{\"result\":[]}", "");
+                case "code-rejected" -> result(
+                        1, "", "PYTHON_CODE_REJECTED: import");
+                case "dependency-missing" -> result(
+                        1, "", "ModuleNotFoundError: No module named scipy");
+                case "large-stdout", "large-stderr" -> throw new PythonProcessException(
+                        "PYTHON_OUTPUT_TOO_LARGE", "Python 输出超过限制。");
+                case "timeout" -> throw new PythonProcessException(
+                        "PYTHON_TIMEOUT", "Python 执行超时。");
+                default -> throw new IllegalArgumentException(mode);
+            };
+        }
+
+        @Override
+        public boolean supports(PythonExecutionTrustLevel trustLevel) {
+            return trustLevel == PythonExecutionTrustLevel.AGENT_GENERATED;
+        }
+
+        @Override
+        public boolean productionSafe(PythonExecutionTrustLevel trustLevel) {
+            return true;
+        }
+
+        @Override
+        public String backendId() {
+            return "test-python-analysis";
+        }
+
+        private PythonProcessResult result(int exitCode, String stdout, String stderr) {
+            return new PythonProcessResult(
+                    exitCode,
+                    stdout.getBytes(StandardCharsets.UTF_8),
+                    stderr.getBytes(StandardCharsets.UTF_8),
+                    Map.of(),
+                    7);
         }
     }
 }

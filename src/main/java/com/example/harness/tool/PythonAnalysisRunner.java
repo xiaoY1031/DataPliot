@@ -4,13 +4,13 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -31,45 +31,19 @@ public class PythonAnalysisRunner {
 
     private final PythonAnalysisProperties properties;
     private final ObjectMapper objectMapper;
-    private final PythonProcessRunner processRunner;
+    private final ObjectProvider<PythonExecutionBackend> executionBackends;
 
-    @Autowired
     public PythonAnalysisRunner(
             PythonAnalysisProperties properties,
             ObjectMapper objectMapper,
-            PythonProcessRunner processRunner) {
+            ObjectProvider<PythonExecutionBackend> executionBackends) {
         this.properties = properties;
         this.objectMapper = objectMapper;
-        this.processRunner = processRunner;
-    }
-
-    /** 保留给既有单元测试的构造入口；生产环境由 Spring 注入公共 Runner。 */
-    PythonAnalysisRunner(PythonAnalysisProperties properties, ObjectMapper objectMapper) {
-        this.properties = properties;
-        this.objectMapper = objectMapper;
-        this.processRunner = new PythonProcessRunner(properties) {
-            @Override
-            protected Process startProcess(Path runnerScript, Path temporaryDirectory)
-                    throws IOException {
-                return PythonAnalysisRunner.this.startProcess(runnerScript, temporaryDirectory);
-            }
-        };
-    }
-
-    protected Process startProcess(Path runnerScript, Path temporaryDirectory) throws IOException {
-        ProcessBuilder builder = new ProcessBuilder(
-                properties.getExecutable(), "-I", runnerScript.toString());
-        builder.directory(temporaryDirectory.toFile());
-        processRunner.configureEnvironment(builder.environment(), temporaryDirectory);
-        return builder.start();
-    }
-
-    void configureEnvironment(Map<String, String> environment, Path temporaryDirectory) {
-        processRunner.configureEnvironment(environment, temporaryDirectory);
+        this.executionBackends = executionBackends;
     }
 
     public PythonRunResult run(byte[] datasetJson, String code) throws PythonRunnerException {
-        verifyAvailable();
+        PythonExecutionBackend executionBackend = requireAvailableBackend();
         if (code == null || code.isBlank()) {
             throw new PythonRunnerException("PYTHON_CODE_REJECTED", "Python 分析代码不能为空。");
         }
@@ -100,7 +74,8 @@ public class PythonAnalysisRunner {
                     properties.getMaxOutputBytes(),
                     properties.getMaxStderrBytes(),
                     Map.of());
-            PythonProcessResult process = processRunner.execute(spec, requestBytes);
+            PythonProcessResult process = executionBackend.execute(
+                    PythonExecutionTrustLevel.AGENT_GENERATED, spec, requestBytes);
             if (process.exitCode() != 0) {
                 PythonFailure failure = classifyPythonFailure(process.stderr());
                 throw new PythonRunnerException(failure.errorCode(), failure.message());
@@ -119,6 +94,10 @@ public class PythonAnalysisRunner {
     }
 
     public void verifyAvailable() throws PythonRunnerException {
+        requireAvailableBackend();
+    }
+
+    private PythonExecutionBackend requireAvailableBackend() throws PythonRunnerException {
         if (properties.getTimeoutSeconds() <= 0
                 || properties.getQueryTimeoutSeconds() <= 0
                 || properties.getMaxCodeLength() <= 0
@@ -130,8 +109,19 @@ public class PythonAnalysisRunner {
                     "PYTHON_CONFIGURATION_INVALID",
                     "Python 分析的超时、代码长度和输入输出限制必须大于 0。");
         }
+        List<PythonExecutionBackend> eligible = executionBackends.orderedStream()
+                .filter(backend -> backend.supports(
+                        PythonExecutionTrustLevel.AGENT_GENERATED))
+                .toList();
+        if (eligible.size() != 1) {
+            throw new PythonRunnerException(
+                    "PYTHON_EXECUTION_BACKEND_UNAVAILABLE",
+                    "Python 分析没有可用的安全执行后端。");
+        }
+        PythonExecutionBackend executionBackend = eligible.get(0);
         try {
-            processRunner.verifyInterpreterAvailable();
+            executionBackend.verifyAvailable(PythonExecutionTrustLevel.AGENT_GENERATED);
+            return executionBackend;
         } catch (PythonProcessException e) {
             throw new PythonRunnerException(e.errorCode(), e.getMessage());
         }

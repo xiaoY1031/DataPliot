@@ -2,6 +2,7 @@ package com.example.harness.tool;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -13,7 +14,9 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ChartGenerationRunnerTest {
@@ -22,12 +25,16 @@ class ChartGenerationRunnerTest {
 
     @Test
     void validatesPngAndReturnsDimensions() throws Exception {
-        PythonProcessRunner processRunner = mock(PythonProcessRunner.class);
-        when(processRunner.execute(any(), any())).thenReturn(new PythonProcessResult(
+        PythonExecutionBackend executionBackend = mock(PythonExecutionBackend.class);
+        when(executionBackend.supports(
+                PythonExecutionTrustLevel.FIXED_APPLICATION_SCRIPT)).thenReturn(true);
+        when(executionBackend.execute(
+                eq(PythonExecutionTrustLevel.FIXED_APPLICATION_SCRIPT), any(), any()))
+                .thenReturn(new PythonProcessResult(
                 0, "{\"warnings\":[]}".getBytes(StandardCharsets.UTF_8), new byte[0],
                 Map.of("chart.png", png(120, 72)), 25));
         ChartGenerationRunner runner = new ChartGenerationRunner(
-                processRunner, properties(), objectMapper);
+                provider(executionBackend), properties(), objectMapper);
 
         ChartGenerationRunner.ChartRunResult result = runner.run(
                 dataset(), validatedChart());
@@ -35,23 +42,33 @@ class ChartGenerationRunnerTest {
         assertEquals(120, result.width());
         assertEquals(72, result.height());
         assertEquals(25, result.renderMs());
+        verify(executionBackend).verifyAvailable(
+                PythonExecutionTrustLevel.FIXED_APPLICATION_SCRIPT);
     }
 
     @Test
     void rejectsInvalidPngAndClassifiesMissingDependency() throws Exception {
-        PythonProcessRunner invalid = mock(PythonProcessRunner.class);
-        when(invalid.execute(any(), any())).thenReturn(new PythonProcessResult(
+        PythonExecutionBackend invalid = mock(PythonExecutionBackend.class);
+        when(invalid.supports(
+                PythonExecutionTrustLevel.FIXED_APPLICATION_SCRIPT)).thenReturn(true);
+        when(invalid.execute(
+                eq(PythonExecutionTrustLevel.FIXED_APPLICATION_SCRIPT), any(), any()))
+                .thenReturn(new PythonProcessResult(
                 0, "{}".getBytes(StandardCharsets.UTF_8), new byte[0],
                 Map.of("chart.png", "not-png".getBytes(StandardCharsets.UTF_8)), 1));
         assertEquals("CHART_OUTPUT_INVALID", failure(new ChartGenerationRunner(
-                invalid, properties(), objectMapper)).errorCode());
+                provider(invalid), properties(), objectMapper)).errorCode());
 
-        PythonProcessRunner missing = mock(PythonProcessRunner.class);
-        when(missing.execute(any(), any())).thenReturn(new PythonProcessResult(
+        PythonExecutionBackend missing = mock(PythonExecutionBackend.class);
+        when(missing.supports(
+                PythonExecutionTrustLevel.FIXED_APPLICATION_SCRIPT)).thenReturn(true);
+        when(missing.execute(
+                eq(PythonExecutionTrustLevel.FIXED_APPLICATION_SCRIPT), any(), any()))
+                .thenReturn(new PythonProcessResult(
                 1, new byte[0], "ModuleNotFoundError: No module named 'matplotlib'"
                         .getBytes(StandardCharsets.UTF_8), Map.of(), 1));
         assertEquals("CHART_DEPENDENCY_MISSING", failure(new ChartGenerationRunner(
-                missing, properties(), objectMapper)).errorCode());
+                provider(missing), properties(), objectMapper)).errorCode());
     }
 
     private ChartGenerationRunner.ChartGenerationException failure(ChartGenerationRunner runner) {
@@ -62,6 +79,13 @@ class ChartGenerationRunnerTest {
         } catch (ChartGenerationRunner.ChartGenerationException e) {
             return e;
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private ObjectProvider<PythonExecutionBackend> provider(PythonExecutionBackend backend) {
+        ObjectProvider<PythonExecutionBackend> provider = mock(ObjectProvider.class);
+        when(provider.orderedStream()).thenReturn(java.util.stream.Stream.of(backend));
+        return provider;
     }
 
     private ChartGenerationProperties properties() {

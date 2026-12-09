@@ -1,7 +1,6 @@
 package com.example.harness.tool;
 
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -28,15 +27,14 @@ import java.util.concurrent.TimeoutException;
  * Python 子进程的公共通信与资源治理层。它不解释任何业务协议，也不构成
  * 能够安全执行任意不可信代码的操作系统沙箱。
  */
-@Component
-public class PythonProcessRunner {
+class PythonProcessRunner {
 
     private static final Set<String> ENVIRONMENT_ALLOWLIST = Set.of(
             "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC");
 
     private final PythonAnalysisProperties pythonProperties;
 
-    public PythonProcessRunner(PythonAnalysisProperties pythonProperties) {
+    PythonProcessRunner(PythonAnalysisProperties pythonProperties) {
         this.pythonProperties = pythonProperties;
     }
 
