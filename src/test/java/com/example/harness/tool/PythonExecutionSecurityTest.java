@@ -1,14 +1,19 @@
 package com.example.harness.tool;
 
 import com.example.harness.HarnessApplication;
+import com.example.harness.security.SecurityTestSupport;
+import com.example.harness.security.gateway.SecurityGateway;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,8 +21,44 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class PythonExecutionSecurityTest {
+
+    @Test
+    void defaultConfigurationDoesNotRegisterToolsAndForgedCallsFailClosed() {
+        try (ConfigurableApplicationContext context = start(
+                null,
+                new Class<?>[]{DisabledToolProbeConfiguration.class})) {
+            ToolRegistry registry = context.getBean(ToolRegistry.class);
+            assertTrue(registry.find("run_python_analysis").isEmpty());
+            assertTrue(registry.find("generate_chart").isEmpty());
+            assertTrue(context.getBeansOfType(RunPythonAnalysisTool.class).isEmpty());
+            assertTrue(context.getBeansOfType(GenerateChartTool.class).isEmpty());
+            assertTrue(context.getBeansOfType(PythonAnalysisRunner.class).isEmpty());
+            assertTrue(context.getBeansOfType(ChartGenerationRunner.class).isEmpty());
+
+            ToolExecutor executor = context.getBean(ToolExecutor.class);
+            ToolResult python = executor.execute(
+                    SecurityTestSupport.context("run_python_analysis"),
+                    "forged-python",
+                    "run_python_analysis",
+                    "{\"sql\":\"SELECT 1\",\"code\":\"result = {}\"}");
+            ToolResult chart = executor.execute(
+                    SecurityTestSupport.context("generate_chart"),
+                    "forged-chart",
+                    "generate_chart",
+                    "{\"sql\":\"SELECT 1\",\"chart_type\":\"bar\",\"title\":\"x\"}");
+
+            assertEquals("SECURITY_TOOL_UNKNOWN", python.errorCode());
+            assertEquals("SECURITY_TOOL_UNKNOWN", chart.errorCode());
+            verifyNoInteractions(context.getBean(
+                    "disabledToolSecurityGateway", SecurityGateway.class));
+            verifyNoInteractions(context.getBean(
+                    "disabledToolExecutionBackend", PythonExecutionBackend.class));
+        }
+    }
 
     @Test
     void developmentRegistersLocalBackendAndBothToolsWhenEnabled() {
@@ -48,6 +89,12 @@ class PythonExecutionSecurityTest {
             assertTrue(context.getBeansOfType(PythonExecutionBackend.class).isEmpty());
             assertTrue(context.getBeansOfType(PythonAnalysisRunner.class).isEmpty());
             assertTrue(context.getBeansOfType(ChartGenerationRunner.class).isEmpty());
+            assertTrue(context.getBeansOfType(RunPythonAnalysisTool.class).isEmpty());
+            assertTrue(context.getBeansOfType(GenerateChartTool.class).isEmpty());
+            assertTrue(context.getBean(ToolRegistry.class)
+                    .find("run_python_analysis").isEmpty());
+            assertTrue(context.getBean(ToolRegistry.class)
+                    .find("generate_chart").isEmpty());
         }
     }
 
@@ -127,17 +174,21 @@ class PythonExecutionSecurityTest {
             String... args) {
         SpringApplicationBuilder builder = new SpringApplicationBuilder(HarnessApplication.class)
                 .web(WebApplicationType.NONE)
-                .profiles(profile)
                 .properties(
                         "spring.main.banner-mode=off",
                         "spring.main.register-shutdown-hook=false",
-                        "logging.level.root=ERROR",
-                        "datapilot.chart.output-directory="
-                                + Path.of("target", "python-execution-security-artifacts"));
+                        "logging.level.root=ERROR");
+        if (profile != null) {
+            builder.profiles(profile);
+        }
         if (additionalSources.length > 0) {
             builder.sources(additionalSources);
         }
-        return builder.run(args);
+        List<String> launchArguments = new ArrayList<>(List.of(args));
+        launchArguments.add("--datapilot.chart.output-directory="
+                + Path.of("target", "python-execution-security-artifacts")
+                        .toAbsolutePath().normalize());
+        return builder.run(launchArguments.toArray(String[]::new));
     }
 
     private String messageChain(Throwable error) {
@@ -150,6 +201,20 @@ class PythonExecutionSecurityTest {
             current = current.getCause();
         }
         return messages.toString();
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class DisabledToolProbeConfiguration {
+        @Bean
+        @Primary
+        SecurityGateway disabledToolSecurityGateway() {
+            return mock(SecurityGateway.class);
+        }
+
+        @Bean
+        PythonExecutionBackend disabledToolExecutionBackend() {
+            return mock(PythonExecutionBackend.class);
+        }
     }
 
     @TestConfiguration(proxyBeanMethods = false)

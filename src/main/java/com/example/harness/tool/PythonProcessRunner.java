@@ -1,6 +1,8 @@
 package com.example.harness.tool;
 
 import org.springframework.core.io.ClassPathResource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -28,6 +30,8 @@ import java.util.concurrent.TimeoutException;
  * 能够安全执行任意不可信代码的操作系统沙箱。
  */
 class PythonProcessRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(PythonProcessRunner.class);
 
     private static final Set<String> ENVIRONMENT_ALLOWLIST = Set.of(
             "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC");
@@ -70,7 +74,7 @@ class PythonProcessRunner {
         Process process = null;
         ExecutorService ioExecutor = null;
         try {
-            temporaryDirectory = Files.createTempDirectory(spec.temporaryDirectoryPrefix());
+            temporaryDirectory = createTemporaryDirectory(spec.temporaryDirectoryPrefix());
             Path runnerScript = copyRunnerScript(spec, temporaryDirectory);
             long processStartedAt = System.nanoTime();
             process = startProcess(runnerScript, temporaryDirectory);
@@ -156,6 +160,14 @@ class PythonProcessRunner {
         builder.directory(temporaryDirectory.toFile());
         configureEnvironment(builder.environment(), temporaryDirectory);
         return builder.start();
+    }
+
+    protected Path createTemporaryDirectory(String prefix) throws IOException {
+        return Files.createTempDirectory(prefix);
+    }
+
+    protected void deletePath(Path path) throws IOException {
+        Files.deleteIfExists(path);
     }
 
     List<String> processCommand(Path runnerScript) {
@@ -351,14 +363,30 @@ class PythonProcessRunner {
         if (directory == null || !Files.exists(directory)) {
             return;
         }
+        int failureCount = 0;
+        String failureType = null;
         try (var paths = Files.walk(directory)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
                 try {
-                    Files.deleteIfExists(path);
-                } catch (IOException ignored) {
+                    deletePath(path);
+                } catch (IOException | RuntimeException e) {
+                    failureCount++;
+                    if (failureType == null) {
+                        failureType = e.getClass().getSimpleName();
+                    }
                 }
-            });
-        } catch (IOException ignored) {
+            }
+        } catch (IOException | RuntimeException e) {
+            failureCount++;
+            if (failureType == null) {
+                failureType = e.getClass().getSimpleName();
+            }
+        }
+        if (failureCount > 0) {
+            log.warn(
+                    "Python 临时目录清理未完全成功 failureCount={} exceptionType={}",
+                    failureCount,
+                    failureType);
         }
     }
 
