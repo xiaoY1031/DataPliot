@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Component
@@ -46,6 +47,14 @@ public class ToolRegistry {
     public List<ToolDefinition> listDefinitions() {
         return listTools().stream()
                 .map(AgentTool::definition)
+                .toList();
+    }
+
+    public List<ToolDefinition> listDefinitionsExcluding(Set<String> excludedNames) {
+        Set<String> excluded = excludedNames == null ? Set.of() : Set.copyOf(excludedNames);
+        return listTools().stream()
+                .map(AgentTool::definition)
+                .filter(definition -> !excluded.contains(definition.name()))
                 .toList();
     }
 }

@@ -12,10 +12,13 @@ import com.example.harness.security.SecurityContext;
 import com.example.harness.security.SecurityContextFactory;
 import com.example.harness.task.TaskState;
 import com.example.harness.task.TaskStore;
+import com.example.harness.task.SkillStrategy;
 import com.example.harness.tool.ToolDefinition;
 import com.example.harness.tool.ToolExecutor;
 import com.example.harness.tool.ToolRegistry;
 import com.example.harness.tool.ToolResult;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -23,6 +26,8 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.ArrayList;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Component
 public class AgentLoop {
@@ -32,6 +37,8 @@ public class AgentLoop {
     private static final int MAX_MODEL_REQUESTS =
             NORMAL_MODEL_REQUESTS + FINALIZATION_MODEL_REQUESTS;
     private static final Logger log = LoggerFactory.getLogger(AgentLoop.class);
+    private static final String LOAD_SKILL_TOOL = "load_skill";
+    private static final ObjectMapper TOOL_ARGUMENTS_MAPPER = new ObjectMapper();
 
     private final LlmClient llmClient;
     private final ToolExecutor toolExecutor;
@@ -64,7 +71,12 @@ public class AgentLoop {
             throw new TaskStore.TaskAccessDeniedException();
         }
         contextManager.appendUserMessage(task, userMessage);
-        var toolDefinitions = toolRegistry.listDefinitions();
+        var toolDefinitions = task.skillStrategy() == SkillStrategy.NO_SKILL
+                ? toolRegistry.listDefinitionsExcluding(Set.of(LOAD_SKILL_TOOL))
+                : toolRegistry.listDefinitions();
+        Set<String> allowedToolNames = toolDefinitions.stream()
+                .map(ToolDefinition::name)
+                .collect(Collectors.toUnmodifiableSet());
 
         try {
             for (int round = 0; round < MAX_MODEL_REQUESTS; round++) {
@@ -138,13 +150,30 @@ public class AgentLoop {
                 List<LlmMessage> toolMessages = new ArrayList<>();
                 int toolFailureCount = 0;
                 for (LlmToolCall toolCall : toolCalls) {
-                    SecurityContext securityContext = securityContextFactory.create(
-                            principal, toolCall.name(), task.taskId());
-                    ToolResult result = toolExecutor.execute(
-                            securityContext,
-                            toolCall.id(),
-                            toolCall.name(),
-                            toolCall.arguments());
+                    ToolResult result;
+                    if (isDuplicatePreloadedSkillCall(task, toolCall)) {
+                        log.info("忽略重复加载的预加载 Skill taskId={} skill={}",
+                                task.taskId(), SkillStrategy.DEFAULT_PRELOADED_SKILL);
+                        result = ToolResult.success(
+                                "Skill 已在当前 Task 预加载："
+                                        + SkillStrategy.DEFAULT_PRELOADED_SKILL
+                                        + "；无需重复加载。");
+                    } else if (toolRegistry.find(toolCall.name()).isPresent()
+                            && !allowedToolNames.contains(toolCall.name())) {
+                        log.warn("拒绝执行当前 Task 未暴露的工具 taskId={} skillStrategy={} tool={}",
+                                task.taskId(), task.skillStrategy(), toolCall.name());
+                        result = ToolResult.failure(
+                                "TOOL_NOT_AVAILABLE",
+                                "当前任务执行策略不允许使用工具：" + toolCall.name());
+                    } else {
+                        SecurityContext securityContext = securityContextFactory.create(
+                                principal, toolCall.name(), task.taskId());
+                        result = toolExecutor.execute(
+                                securityContext,
+                                toolCall.id(),
+                                toolCall.name(),
+                                toolCall.arguments());
+                    }
                     if (!result.success()) {
                         toolFailureCount++;
                     }
@@ -158,6 +187,24 @@ public class AgentLoop {
         }
 
         throw new IllegalStateException("Agent 超过最大循环次数 15 轮");
+    }
+
+    private boolean isDuplicatePreloadedSkillCall(
+            TaskState task,
+            LlmToolCall toolCall) {
+        if (task.skillStrategy() != SkillStrategy.PRELOADED
+                || !LOAD_SKILL_TOOL.equals(toolCall.name())
+                || toolCall.arguments() == null) {
+            return false;
+        }
+        try {
+            return SkillStrategy.DEFAULT_PRELOADED_SKILL.equals(
+                    TOOL_ARGUMENTS_MAPPER.readTree(toolCall.arguments())
+                            .path("name")
+                            .asText());
+        } catch (JsonProcessingException e) {
+            return false;
+        }
     }
 
     private List<LlmMessage> buildRequestMessages(

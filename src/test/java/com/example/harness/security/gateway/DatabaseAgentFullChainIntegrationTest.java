@@ -23,6 +23,8 @@ import com.example.harness.security.SecurityContextFactory;
 import com.example.harness.security.SecurityErrorCode;
 import com.example.harness.security.SecurityTestSupport;
 import com.example.harness.skill.SkillLoader;
+import com.example.harness.skill.LoadedSkill;
+import com.example.harness.skill.SkillMetadata;
 import com.example.harness.task.TaskState;
 import com.example.harness.task.TaskStore;
 import com.example.harness.tool.ChartGenerationProperties;
@@ -139,6 +141,9 @@ class DatabaseAgentFullChainIntegrationTest {
         TaskStore taskStore = new TaskStore();
         SkillLoader skillLoader = mock(SkillLoader.class);
         when(skillLoader.listMetadata()).thenReturn(List.of());
+        when(skillLoader.load("database-exploration")).thenReturn(new LoadedSkill(
+                new SkillMetadata("database-exploration", "数据库探索"),
+                "先探索数据库结构，再根据证据回答。"));
         ContextManager contextManager = new ContextManager(
                 taskStore,
                 skillLoader,

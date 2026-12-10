@@ -2,6 +2,7 @@ package com.example.harness.agent;
 
 import com.example.harness.task.TaskState;
 import com.example.harness.task.TaskStore;
+import com.example.harness.task.SkillStrategy;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CountDownLatch;
@@ -39,8 +40,26 @@ class AgentRuntimeTest {
 
         assertEquals("回答一", result.answer());
         assertEquals("第一轮", task.goal());
+        assertEquals(SkillStrategy.PRELOADED, task.skillStrategy());
         assertEquals(TaskState.Status.COMPLETED, task.status());
         verify(loop).run(principal, task, "第一轮");
+    }
+
+    @Test
+    void allowsStructuredCallerToCreateNoSkillTaskExplicitly() {
+        TaskStore store = new TaskStore();
+        AgentLoop loop = mock(AgentLoop.class);
+        var principal = principal();
+        when(loop.run(eq(principal), org.mockito.ArgumentMatchers.any(), eq("固定店铺计数")))
+                .thenReturn("42");
+        AgentRuntime runtime = new AgentRuntime(loop, store);
+
+        AgentRuntime.AgentResult result = runtime.run(
+                principal, null, "固定店铺计数", SkillStrategy.NO_SKILL);
+
+        TaskState task = store.require(result.taskId(), principal);
+        assertEquals(SkillStrategy.NO_SKILL, task.skillStrategy());
+        assertEquals("42", result.answer());
     }
 
     @Test

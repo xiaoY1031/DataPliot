@@ -4,12 +4,14 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 class ToolRegistryTest {
 
@@ -33,6 +35,23 @@ class ToolRegistryTest {
                 () -> registry.register(tool("list_tables")));
 
         assertEquals("重复的工具名称：list_tables", error.getMessage());
+    }
+
+    @Test
+    void listsDefinitionsExcludingTaskScopedTools() {
+        AgentTool loadSkill = mock(AgentTool.class);
+        AgentTool databaseTool = mock(AgentTool.class);
+        ToolDefinition loadSkillDefinition = new ToolDefinition(
+                "load_skill", "加载 Skill", Map.of("type", "object"));
+        ToolDefinition databaseDefinition = new ToolDefinition(
+                "list_tables", "列出表", Map.of("type", "object"));
+        when(loadSkill.definition()).thenReturn(loadSkillDefinition);
+        when(databaseTool.definition()).thenReturn(databaseDefinition);
+        ToolRegistry registry = new ToolRegistry(List.of(loadSkill, databaseTool));
+
+        assertEquals(
+                List.of(databaseDefinition),
+                registry.listDefinitionsExcluding(Set.of("load_skill")));
     }
 
     private AgentTool tool(String name) {

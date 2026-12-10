@@ -1,6 +1,7 @@
 package com.example.harness.agent;
 
 import com.example.harness.security.Principal;
+import com.example.harness.task.SkillStrategy;
 import com.example.harness.task.TaskState;
 import com.example.harness.task.TaskStore;
 import org.slf4j.Logger;
@@ -27,15 +28,28 @@ public class AgentRuntime {
             Principal principal,
             String requestedTaskId,
             String userMessage) {
+        return run(principal, requestedTaskId, userMessage, SkillStrategy.PRELOADED);
+    }
+
+    /**
+     * 仅在创建新 Task 时应用 requestedNewTaskStrategy；继续已有 Task 时始终使用其既有策略。
+     * 生产聊天入口默认调用三参数重载，因此自由文本任务固定使用 PRELOADED。
+     */
+    public AgentResult run(
+            Principal principal,
+            String requestedTaskId,
+            String userMessage,
+            SkillStrategy requestedNewTaskStrategy) {
         long startedAt = System.nanoTime();
         String taskId = "unresolved";
         try {
             TaskState task = requestedTaskId == null || requestedTaskId.isBlank()
-                    ? taskStore.create(principal, userMessage)
+                    ? taskStore.create(principal, userMessage, requestedNewTaskStrategy)
                     : taskStore.require(requestedTaskId, principal);
             taskId = task.taskId();
             MDC.put("taskId", taskId);
-            log.info("Turn 开始 taskId={} goalLength={}", taskId, task.goal().length());
+            log.info("Turn 开始 taskId={} goalLength={} skillStrategy={}",
+                    taskId, task.goal().length(), task.skillStrategy());
 
             AgentResult result = taskStore.withTaskLock(taskId, principal, lockedTask -> {
                 int initialModelRequests = lockedTask.modelRequestCount();

@@ -12,6 +12,7 @@ public class TaskState {
     private final String taskId;
     private final String ownerPrincipalId;
     private final String goal;
+    private final SkillStrategy skillStrategy;
     private Status status;
     private final List<LlmMessage> conversationHistory = new ArrayList<>();
     private int turnCount;
@@ -26,10 +27,15 @@ public class TaskState {
     private final Instant createdAt;
     private Instant updatedAt;
 
-    TaskState(String taskId, String ownerPrincipalId, String goal) {
+    TaskState(
+            String taskId,
+            String ownerPrincipalId,
+            String goal,
+            SkillStrategy skillStrategy) {
         this.taskId = taskId;
         this.ownerPrincipalId = ownerPrincipalId;
         this.goal = goal;
+        this.skillStrategy = skillStrategy;
         this.status = Status.CREATED;
         this.createdAt = Instant.now();
         this.updatedAt = createdAt;
@@ -45,6 +51,10 @@ public class TaskState {
 
     public String goal() {
         return goal;
+    }
+
+    public SkillStrategy skillStrategy() {
+        return skillStrategy;
     }
 
     public synchronized Status status() {

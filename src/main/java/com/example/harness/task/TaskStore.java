@@ -19,12 +19,22 @@ public class TaskStore {
     private final ConcurrentMap<String, Object> taskLocks = new ConcurrentHashMap<>();
 
     public TaskState create(Principal principal, String goal) {
+        return create(principal, goal, SkillStrategy.PROGRESSIVE_DISCLOSURE);
+    }
+
+    public TaskState create(
+            Principal principal,
+            String goal,
+            SkillStrategy skillStrategy) {
         requirePrincipal(principal);
         if (goal == null || goal.isBlank()) {
             throw new IllegalArgumentException("任务目标不能为空");
         }
+        if (skillStrategy == null) {
+            throw new IllegalArgumentException("Skill 策略不能为空");
+        }
         String taskId = UUID.randomUUID().toString();
-        TaskState task = new TaskState(taskId, principal.id(), goal);
+        TaskState task = new TaskState(taskId, principal.id(), goal, skillStrategy);
         tasks.put(taskId, task);
         taskLocks.put(taskId, new Object());
         return task;

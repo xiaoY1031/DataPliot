@@ -3,6 +3,7 @@ package com.example.harness.context;
 import com.example.harness.llm.model.LlmMessage;
 import com.example.harness.llm.model.LlmToolCall;
 import com.example.harness.skill.SkillLoader;
+import com.example.harness.task.SkillStrategy;
 import com.example.harness.task.TaskState;
 import com.example.harness.task.TaskStore;
 import org.junit.jupiter.api.Test;
@@ -89,13 +90,62 @@ class ContextManagerTest {
     }
 
     @Test
+    void noSkillStrategyOmitsCatalogAndSkillBody() throws IOException {
+        Path skillsRoot = Files.createDirectory(temporaryDirectory.resolve("no-skill"));
+        writeSkill(skillsRoot, "database-exploration", "探索数据库", "不应出现的 Skill 正文");
+        TaskStore store = new TaskStore();
+        ContextManager manager = new ContextManager(
+                store,
+                new SkillLoader(skillsRoot.toString()),
+                new ByteArrayResource("基础系统提示".getBytes(StandardCharsets.UTF_8)));
+        TaskState task = store.create(
+                principal(), "统计已知表记录数", SkillStrategy.NO_SKILL);
+
+        List<LlmMessage> messages = manager.buildMessages(task);
+
+        assertEquals(2, messages.size());
+        assertEquals("基础系统提示", messages.get(0).content());
+        assertEquals("当前任务目标：统计已知表记录数", messages.get(1).content());
+        assertTrue(messages.stream().noneMatch(message ->
+                message.content() != null && message.content().contains("Skill")));
+    }
+
+    @Test
+    void preloadedStrategyInjectsFullDatabaseExplorationSkillOnEveryRequest() throws IOException {
+        Path skillsRoot = Files.createDirectory(temporaryDirectory.resolve("preloaded"));
+        writeSkill(skillsRoot, "database-exploration", "探索数据库", "预加载正文标记");
+        writeSkill(skillsRoot, "report-generation", "生成报告", "其他 Skill 正文");
+        TaskStore store = new TaskStore();
+        ContextManager manager = new ContextManager(
+                store,
+                new SkillLoader(skillsRoot.toString()),
+                new ByteArrayResource("基础系统提示".getBytes(StandardCharsets.UTF_8)));
+        TaskState task = store.create(
+                principal(), "分析订单状态", SkillStrategy.PRELOADED);
+
+        List<LlmMessage> first = manager.buildMessages(task);
+        List<LlmMessage> second = manager.buildMessages(task);
+
+        assertAll(
+                () -> assertEquals(4, first.size()),
+                () -> assertTrue(first.get(1).content().contains("database-exploration（已预加载完整指令）")),
+                () -> assertTrue(first.get(1).content().contains("不要再次调用 load_skill")),
+                () -> assertFalse(first.get(1).content().contains("预加载正文标记")),
+                () -> assertTrue(first.get(2).content().contains("预加载正文标记")),
+                () -> assertFalse(first.get(2).content().contains("其他 Skill 正文")),
+                () -> assertEquals("当前任务目标：分析订单状态", first.get(3).content()),
+                () -> assertEquals(first, second));
+    }
+
+    @Test
     void savesCompleteToolExchangeWithMatchingIds() {
         TaskStore store = new TaskStore();
         ContextManager manager = manager(store);
         TaskState task = store.create(principal(), "查看项目和目录");
         LlmMessage assistant = LlmMessage.assistant(null, List.of(
-                new LlmToolCall("call_1", "function", "get_project_info", "{}"),
-                new LlmToolCall("call_2", "function", "list_files", "{\"path\":\".\"}")));
+                new LlmToolCall("call_1", "function", "list_tables", "{}"),
+                new LlmToolCall("call_2", "function", "describe_table",
+                        "{\"table_name\":\"orders\"}")));
 
         manager.appendToolExchange(task, assistant, List.of(
                 LlmMessage.tool("call_1", "项目信息"),
@@ -114,8 +164,9 @@ class ContextManagerTest {
         ContextManager manager = manager(store);
         TaskState task = store.create(principal(), "查看项目和目录");
         LlmMessage assistant = LlmMessage.assistant(null, List.of(
-                new LlmToolCall("call_1", "function", "get_project_info", "{}"),
-                new LlmToolCall("call_2", "function", "list_files", "{\"path\":\".\"}")));
+                new LlmToolCall("call_1", "function", "list_tables", "{}"),
+                new LlmToolCall("call_2", "function", "describe_table",
+                        "{\"table_name\":\"orders\"}")));
 
         assertThrows(IllegalArgumentException.class,
                 () -> manager.appendToolExchange(task, assistant,
@@ -133,8 +184,9 @@ class ContextManagerTest {
         ContextManager manager = manager(store);
         TaskState task = store.create(principal(), "重复调用");
         LlmMessage assistant = LlmMessage.assistant(null, List.of(
-                new LlmToolCall("call_1", "function", "get_project_info", "{}"),
-                new LlmToolCall("call_1", "function", "list_files", "{\"path\":\".\"}")));
+                new LlmToolCall("call_1", "function", "list_tables", "{}"),
+                new LlmToolCall("call_1", "function", "describe_table",
+                        "{\"table_name\":\"orders\"}")));
 
         assertThrows(IllegalArgumentException.class,
                 () -> manager.appendToolExchange(task, assistant,
@@ -169,5 +221,20 @@ class ContextManagerTest {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private void writeSkill(
+            Path skillsRoot,
+            String name,
+            String description,
+            String instructions) throws IOException {
+        Path skillDirectory = Files.createDirectory(skillsRoot.resolve(name));
+        Files.writeString(skillDirectory.resolve("SKILL.md"), """
+                ---
+                name: %s
+                description: %s
+                ---
+                %s
+                """.formatted(name, description, instructions));
     }
 }

@@ -2,7 +2,9 @@ package com.example.harness.context;
 
 import com.example.harness.llm.model.LlmMessage;
 import com.example.harness.llm.model.LlmUsage;
+import com.example.harness.skill.LoadedSkill;
 import com.example.harness.skill.SkillLoader;
+import com.example.harness.task.SkillStrategy;
 import com.example.harness.task.TaskState;
 import com.example.harness.task.TaskStore;
 import org.springframework.beans.factory.annotation.Value;
@@ -37,16 +39,22 @@ public class ContextManager {
     public List<LlmMessage> buildMessages(TaskState task) {
         List<LlmMessage> messages = new ArrayList<>();
         messages.add(LlmMessage.system(systemPrompt));
-        String skillCatalog = buildSkillCatalog();
-        if (skillCatalog != null) {
-            messages.add(LlmMessage.system(skillCatalog));
+        if (task.skillStrategy() != SkillStrategy.NO_SKILL) {
+            String skillCatalog = buildSkillCatalog(
+                    task.skillStrategy() == SkillStrategy.PRELOADED);
+            if (skillCatalog != null) {
+                messages.add(LlmMessage.system(skillCatalog));
+            }
+        }
+        if (task.skillStrategy() == SkillStrategy.PRELOADED) {
+            messages.add(LlmMessage.system(buildPreloadedSkillMessage()));
         }
         messages.add(LlmMessage.system("当前任务目标：" + task.goal()));
         messages.addAll(taskStore.history(task));
         return List.copyOf(messages);
     }
 
-    private String buildSkillCatalog() {
+    private String buildSkillCatalog(boolean markDefaultSkillPreloaded) {
         var metadata = skillLoader.listMetadata();
         if (metadata.isEmpty()) {
             return null;
@@ -54,14 +62,32 @@ public class ContextManager {
 
         StringBuilder catalog = new StringBuilder(
                 "可用 Skills（以下仅包含名称和描述；需要完整工作指令时调用 load_skill）：\n");
-        metadata.forEach(skill -> catalog.append("- ")
-                    .append(skill.name())
-                    .append("：")
+        metadata.forEach(skill -> {
+            catalog.append("- ")
+                    .append(skill.name());
+            if (markDefaultSkillPreloaded
+                    && SkillStrategy.DEFAULT_PRELOADED_SKILL.equals(skill.name())) {
+                catalog.append("（已预加载完整指令）");
+            }
+            catalog.append("：")
                     .append(skill.description())
-                    .append('\n'));
-        catalog.append("只加载当前任务需要的 Skill。调用前先检查对话历史；若其中已包含该 Skill 的完整指令，不要重复加载。"
-                + "Skill 只提供工作方法，不代表当前已具备相应执行工具；缺少工具时必须说明限制，不得伪造执行结果。");
+                    .append('\n');
+        });
+        if (markDefaultSkillPreloaded) {
+            catalog.append(SkillStrategy.DEFAULT_PRELOADED_SKILL)
+                    .append(" 已预加载，不要再次调用 load_skill 加载它。其他 Skill 仍按需加载。");
+        } else {
+            catalog.append("只加载当前任务需要的 Skill。调用前先检查对话历史；若其中已包含该 Skill 的完整指令，不要重复加载。");
+        }
+        catalog.append("Skill 只提供工作方法，不代表当前已具备相应执行工具；缺少工具时必须说明限制，不得伪造执行结果。");
         return catalog.toString();
+    }
+
+    private String buildPreloadedSkillMessage() {
+        LoadedSkill loaded = skillLoader.load(SkillStrategy.DEFAULT_PRELOADED_SKILL);
+        return "已预加载 Skill：" + loaded.metadata().name()
+                + "\n以下是该 Skill 的完整工作指令，当前任务必须遵循：\n\n"
+                + loaded.instructions();
     }
 
     public void appendUserMessage(TaskState task, String content) {
