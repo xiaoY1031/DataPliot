@@ -1,5 +1,6 @@
 package com.example.harness.skill;
 
+import com.example.harness.security.SecurityContext;
 import com.example.harness.tool.AgentTool;
 import com.example.harness.tool.ToolDefinition;
 import com.example.harness.tool.ToolInvocation;
@@ -43,6 +44,15 @@ public class LoadSkillTool implements AgentTool {
 
     @Override
     public ToolResult execute(ToolInvocation invocation) {
+        return ToolResult.failure("SECURITY_CONTEXT_REQUIRED", "安全上下文不可用");
+    }
+
+    @Override
+    public ToolResult execute(SecurityContext context, ToolInvocation invocation) {
+        if (context == null || context.principal() == null) {
+            return ToolResult.failure("SECURITY_CONTEXT_REQUIRED", "安全上下文不可用");
+        }
+
         JsonNode arguments = invocation == null ? null : invocation.arguments();
         if (arguments == null || !arguments.isObject()
                 || !arguments.path("name").isTextual()
