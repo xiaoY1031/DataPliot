@@ -1,5 +1,6 @@
 package com.example.harness.tool;
 
+import com.example.harness.security.SecurityAuditEvent;
 import com.example.harness.trace.ToolTraceRecorder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -191,6 +193,23 @@ class ToolExecutorTraceTest {
 
         assertEquals("SECURITY_AUDIT_UNAVAILABLE", result.errorCode());
         assertEquals(0, invocations.get());
+    }
+
+    @Test
+    void bindsToolCallIdIntoEntryAndDeniedAuditsWithoutUsingMdc() {
+        List<SecurityAuditEvent> events = new ArrayList<>();
+        ToolRegistry registry = new ToolRegistry(List.of(fakeTool()));
+        ToolExecutor executor = com.example.harness.security.SecurityTestSupport.executor(
+                registry, objectMapper, null, events::add);
+
+        ToolResult result = execute(executor, "call-correlation", "fake_tool", "{}");
+        ToolResult denied = executor.execute("call-no-context", "fake_tool", "{}");
+
+        assertTrue(result.success());
+        assertFalse(denied.success());
+        assertEquals(2, events.size());
+        assertEquals("call-correlation", events.get(0).toolCallId());
+        assertEquals("call-no-context", events.get(1).toolCallId());
     }
 
     private ToolDefinition emptyDefinition(String name) {

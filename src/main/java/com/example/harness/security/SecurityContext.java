@@ -8,7 +8,18 @@ public record SecurityContext(
         String toolName,
         String dataSourceId,
         String taskId,
+        String toolCallId,
         String requestId) {
+
+    /** 保留 Batch 2B-4A 之前的五参数构造方式。 */
+    public SecurityContext(
+            Principal principal,
+            String toolName,
+            String dataSourceId,
+            String taskId,
+            String requestId) {
+        this(principal, toolName, dataSourceId, taskId, null, requestId);
+    }
 
     public SecurityContext {
         Objects.requireNonNull(principal, "principal");
@@ -18,6 +29,12 @@ public record SecurityContext(
         if (!isLogicalDataSourceId(dataSourceId)) {
             throw new IllegalArgumentException("dataSourceId 必须是逻辑标识符");
         }
+    }
+
+    /** 返回仅替换工具调用关联标识的新上下文。 */
+    public SecurityContext withToolCallId(String value) {
+        return new SecurityContext(
+                principal, toolName, dataSourceId, taskId, value, requestId);
     }
 
     public static boolean isLogicalDataSourceId(String value) {

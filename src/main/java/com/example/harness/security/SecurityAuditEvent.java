@@ -9,6 +9,7 @@ public record SecurityAuditEvent(
         String toolName,
         String dataSourceId,
         String taskId,
+        String toolCallId,
         String requestId,
         SecurityAuditStage stage,
         OperationKind operationKind,
@@ -24,6 +25,7 @@ public record SecurityAuditEvent(
         toolName = normalize(toolName);
         dataSourceId = normalize(dataSourceId);
         taskId = normalize(taskId);
+        toolCallId = normalizeOptional(toolCallId);
         requestId = normalize(requestId);
         policyVersion = normalize(policyVersion);
         snapshotId = normalize(snapshotId);
@@ -62,6 +64,7 @@ public record SecurityAuditEvent(
                 toolName,
                 dataSourceId,
                 taskId,
+                null,
                 requestId,
                 stage,
                 operationKind,
@@ -71,6 +74,70 @@ public record SecurityAuditEvent(
                 timestamp,
                 errorCode,
                 authorized ? SecurityAuditOutcome.ALLOWED : SecurityAuditOutcome.DENIED);
+    }
+
+    /** 支持显式关联 toolCallId 并按 authorized 推导 outcome。 */
+    public SecurityAuditEvent(
+            String principalId,
+            String toolName,
+            String dataSourceId,
+            String taskId,
+            String toolCallId,
+            String requestId,
+            SecurityAuditStage stage,
+            OperationKind operationKind,
+            String policyVersion,
+            String snapshotId,
+            boolean authorized,
+            Instant timestamp,
+            String errorCode) {
+        this(
+                principalId,
+                toolName,
+                dataSourceId,
+                taskId,
+                toolCallId,
+                requestId,
+                stage,
+                operationKind,
+                policyVersion,
+                snapshotId,
+                authorized,
+                timestamp,
+                errorCode,
+                authorized ? SecurityAuditOutcome.ALLOWED : SecurityAuditOutcome.DENIED);
+    }
+
+    /** 保留 Batch 2B-4A 之前可显式指定 stage 和 outcome 的构造方式。 */
+    public SecurityAuditEvent(
+            String principalId,
+            String toolName,
+            String dataSourceId,
+            String taskId,
+            String requestId,
+            SecurityAuditStage stage,
+            OperationKind operationKind,
+            String policyVersion,
+            String snapshotId,
+            boolean authorized,
+            Instant timestamp,
+            String errorCode,
+            SecurityAuditOutcome outcome) {
+        this(
+                principalId,
+                toolName,
+                dataSourceId,
+                taskId,
+                null,
+                requestId,
+                stage,
+                operationKind,
+                policyVersion,
+                snapshotId,
+                authorized,
+                timestamp,
+                errorCode,
+                outcome);
     }
 
     /** 兼容 Batch 4 之前可显式指定 outcome 的构造路径。 */
@@ -90,6 +157,7 @@ public record SecurityAuditEvent(
                 principalId,
                 toolName,
                 dataSourceId,
+                null,
                 null,
                 requestId,
                 SecurityAuditStage.UNKNOWN,
@@ -119,6 +187,7 @@ public record SecurityAuditEvent(
                 toolName,
                 dataSourceId,
                 null,
+                null,
                 requestId,
                 SecurityAuditStage.UNKNOWN,
                 operationKind,
@@ -132,5 +201,9 @@ public record SecurityAuditEvent(
 
     private static String normalize(String value) {
         return value == null || value.isBlank() ? "unavailable" : value;
+    }
+
+    private static String normalizeOptional(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 }

@@ -615,6 +615,7 @@ public final class DefaultSecurityGateway implements SecurityGateway {
                 context == null ? expectedTool : context.toolName(),
                 context == null ? null : context.dataSourceId(),
                 context == null ? null : context.taskId(),
+                context == null ? null : context.toolCallId(),
                 context == null ? null : context.requestId(),
                 stage,
                 operation,

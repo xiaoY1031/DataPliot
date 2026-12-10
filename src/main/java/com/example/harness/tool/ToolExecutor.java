@@ -68,9 +68,10 @@ public class ToolExecutor {
             String toolCallId,
             String toolName,
             String rawArguments) {
+        SecurityContext invocationContext = bindToolCallId(securityContext, toolCallId);
         return executeLogged(toolCallId, toolName, rawArguments,
                 () -> authorizeAndExecute(
-                        securityContext, toolCallId, toolName, rawArguments));
+                        invocationContext, toolCallId, toolName, rawArguments));
     }
 
     private ToolResult authorizeAndExecute(
@@ -80,23 +81,29 @@ public class ToolExecutor {
             String rawArguments) {
         OperationKind operation = OperationKind.TOOL_EXECUTE;
         if (context == null || context.principal() == null) {
-            return denied(context, toolName, operation, null, SecurityErrorCode.CONTEXT_REQUIRED);
+            return denied(
+                    context, toolCallId, toolName, operation, null,
+                    SecurityErrorCode.CONTEXT_REQUIRED);
         }
         if (!context.toolName().equals(toolName)) {
-            return denied(context, toolName, operation, null, SecurityErrorCode.CONTEXT_MISMATCH);
+            return denied(
+                    context, toolCallId, toolName, operation, null,
+                    SecurityErrorCode.CONTEXT_MISMATCH);
         }
 
         PolicySnapshot snapshot;
         try {
             snapshot = policyEngine.acquireSnapshot();
         } catch (SecurityAccessException e) {
-            return denied(context, toolName, operation, null, e.error());
+            return denied(context, toolCallId, toolName, operation, null, e.error());
         } catch (RuntimeException e) {
-            return denied(context, toolName, operation, null, SecurityErrorCode.POLICY_UNAVAILABLE);
+            return denied(
+                    context, toolCallId, toolName, operation, null,
+                    SecurityErrorCode.POLICY_UNAVAILABLE);
         }
         if (snapshot == null) {
             return denied(
-                    context, toolName, operation, null,
+                    context, toolCallId, toolName, operation, null,
                     SecurityErrorCode.POLICY_UNAVAILABLE);
         }
 
@@ -104,44 +111,50 @@ public class ToolExecutor {
         try {
             toolDecision = toolAuthorizer.authorize(context, operation, snapshot);
         } catch (SecurityAccessException e) {
-            return denied(context, toolName, operation, snapshot, e.error());
+            return denied(context, toolCallId, toolName, operation, snapshot, e.error());
         } catch (RuntimeException e) {
             return denied(
-                    context, toolName, operation, snapshot,
+                    context, toolCallId, toolName, operation, snapshot,
                     SecurityErrorCode.AUTHORIZATION_FAILED);
         }
         if (toolDecision == null) {
             return denied(
-                    context, toolName, operation, snapshot,
+                    context, toolCallId, toolName, operation, snapshot,
                     SecurityErrorCode.AUTHORIZATION_FAILED);
         }
         if (!toolDecision.allowed()) {
-            return denied(context, toolName, operation, snapshot, toolDecision.denialReason());
+            return denied(
+                    context, toolCallId, toolName, operation, snapshot,
+                    toolDecision.denialReason());
         }
         AuthorizationDecision resourceDecision;
         try {
             resourceDecision = policyEngine.authorizeDataSource(context, snapshot);
         } catch (SecurityAccessException e) {
-            return denied(context, toolName, operation, snapshot, e.error());
+            return denied(context, toolCallId, toolName, operation, snapshot, e.error());
         } catch (RuntimeException e) {
             return denied(
-                    context, toolName, operation, snapshot,
+                    context, toolCallId, toolName, operation, snapshot,
                     SecurityErrorCode.AUTHORIZATION_FAILED);
         }
         if (resourceDecision == null) {
             return denied(
-                    context, toolName, operation, snapshot,
+                    context, toolCallId, toolName, operation, snapshot,
                     SecurityErrorCode.AUTHORIZATION_FAILED);
         }
         if (!resourceDecision.allowed()) {
-            return denied(context, toolName, operation, snapshot, resourceDecision.denialReason());
+            return denied(
+                    context, toolCallId, toolName, operation, snapshot,
+                    resourceDecision.denialReason());
         }
         if (toolRegistry.find(toolName).isEmpty()) {
-            return denied(context, toolName, operation, snapshot, SecurityErrorCode.TOOL_UNKNOWN);
+            return denied(
+                    context, toolCallId, toolName, operation, snapshot,
+                    SecurityErrorCode.TOOL_UNKNOWN);
         }
 
         if (!recordAudit(auditEvent(
-                context, toolName, operation, snapshot, true, null))) {
+                context, toolCallId, toolName, operation, snapshot, true, null))) {
             return ToolResult.failure(
                     SecurityErrorCode.AUDIT_UNAVAILABLE.code(),
                     SecurityErrorCode.AUDIT_UNAVAILABLE.publicMessage());
@@ -179,19 +192,26 @@ public class ToolExecutor {
         String rawArguments = invocation == null || invocation.arguments() == null
                 ? "{}"
                 : serializeArguments(invocation.arguments());
+        SecurityContext invocationContext = bindToolCallId(securityContext, callId);
         return executeLogged(callId, toolName, rawArguments,
                 () -> authorizeAndExecute(
-                        securityContext, callId, toolName, rawArguments));
+                        invocationContext, callId, toolName, rawArguments));
+    }
+
+    private SecurityContext bindToolCallId(SecurityContext context, String toolCallId) {
+        return context == null ? null : context.withToolCallId(toolCallId);
     }
 
     private ToolResult denied(
             SecurityContext context,
+            String requestedToolCallId,
             String requestedToolName,
             OperationKind operation,
             PolicySnapshot snapshot,
             SecurityErrorCode error) {
         recordAudit(auditEvent(
-                context, requestedToolName, operation, snapshot, false, error));
+                context, requestedToolCallId, requestedToolName,
+                operation, snapshot, false, error));
         return ToolResult.failure(error.code(), error.publicMessage());
     }
 
@@ -201,15 +221,17 @@ public class ToolExecutor {
             return true;
         } catch (RuntimeException e) {
             log.error(
-                    "安全审计写入失败 outcome={} errorCode={} tool={} requestId={} exceptionType={}",
-                    event.outcome(), event.errorCode(), event.toolName(), event.requestId(),
-                    e.getClass().getSimpleName());
+                    "安全审计写入失败 outcome={} errorCode={} tool={} toolCallId={} "
+                            + "requestId={} exceptionType={}",
+                    event.outcome(), event.errorCode(), event.toolName(), event.toolCallId(),
+                    event.requestId(), e.getClass().getSimpleName());
             return false;
         }
     }
 
     private SecurityAuditEvent auditEvent(
             SecurityContext context,
+            String requestedToolCallId,
             String requestedToolName,
             OperationKind operation,
             PolicySnapshot snapshot,
@@ -220,6 +242,7 @@ public class ToolExecutor {
                 requestedToolName,
                 context == null ? null : context.dataSourceId(),
                 context == null ? null : context.taskId(),
+                context == null ? requestedToolCallId : context.toolCallId(),
                 context == null ? null : context.requestId(),
                 SecurityAuditStage.TOOL_ENTRY,
                 operation,

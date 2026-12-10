@@ -66,6 +66,19 @@ class DefaultSecurityGatewayTest {
     }
 
     @Test
+    void auditEventsCarryToolCallIdFromSecurityContext() {
+        Fixture fixture = fixture();
+        SecurityContext correlated = context.withToolCallId("call-gateway");
+
+        GatewayResult<TabularResult> result = fixture.gateway.executeSql(correlated, request);
+
+        assertTrue(result.success());
+        assertEquals(
+                List.of("call-gateway", "call-gateway"),
+                fixture.events.stream().map(SecurityAuditEvent::toolCallId).toList());
+    }
+
+    @Test
     void rejectsToolAuthorizationAndDataSourcePolicyBeforeExecution() {
         Fixture unauthorized = fixture(
                 (securityContext, operation, current) -> AuthorizationDecision.deny(
