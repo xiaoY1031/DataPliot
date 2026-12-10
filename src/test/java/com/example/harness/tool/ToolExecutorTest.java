@@ -24,14 +24,15 @@ class ToolExecutorTest {
 
     /** 验证 Spring 注入的执行器能调用本地工具；不发送真实模型 API 请求。 */
     @Test
-    void shouldExecuteProjectInfoTool() {
+    void shouldExecuteLoadSkillTool() {
         String result = execute(
-                toolExecutor, null, "get_project_info", "{}").toModelContent();
+                toolExecutor, null, "load_skill", "{\"name\":\"data-analysis\"}")
+                .toModelContent();
 
-        assertTrue(result.contains("Spring Boot"));
-        assertTrue(result.contains("Redis"));
-        assertTrue(toolRegistry.find("get_project_info").isPresent());
-        assertTrue(toolRegistry.find("list_files").isPresent());
+        assertTrue(result.contains("Data Analysis"));
+        assertTrue(toolRegistry.find("load_skill").isPresent());
+        assertFalse(toolRegistry.find("get_project_info").isPresent());
+        assertFalse(toolRegistry.find("list_files").isPresent());
     }
 
     @Test
@@ -44,10 +45,11 @@ class ToolExecutorTest {
 
     @Test
     void rejectsMalformedAndUnexpectedArguments() {
-        ToolResult malformed = execute(toolExecutor, "call_1", "get_project_info", "not-json");
+        ToolResult malformed = execute(toolExecutor, "call_1", "load_skill", "not-json");
         ToolResult unexpected = execute(
                 toolExecutor,
-                "call_2", "get_project_info", "{\"unexpected\":true}");
+                "call_2", "load_skill",
+                "{\"name\":\"data-analysis\",\"unexpected\":true}");
 
         assertEquals("INVALID_ARGUMENTS", malformed.errorCode());
         assertEquals("INVALID_ARGUMENTS", unexpected.errorCode());

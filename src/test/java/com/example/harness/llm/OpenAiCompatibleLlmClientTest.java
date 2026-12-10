@@ -3,10 +3,8 @@ package com.example.harness.llm;
 import com.example.harness.llm.model.LlmMessage;
 import com.example.harness.llm.model.LlmRequest;
 import com.example.harness.llm.model.LlmToolCall;
-import com.example.harness.tool.ListFilesTool;
-import com.example.harness.tool.ProjectInfoTool;
+import com.example.harness.tool.ToolDefinition;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -15,8 +13,8 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.HttpServerErrorException;
 
 import java.net.SocketTimeoutException;
-import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -44,7 +42,7 @@ class OpenAiCompatibleLlmClientTest {
                 .andExpect(jsonPath("$.messages[0].content").value("系统提示"))
                 .andExpect(jsonPath("$.messages[1].role").value("user"))
                 .andExpect(jsonPath("$.messages[1].content").value("你好"))
-                .andExpect(jsonPath("$.tools[0].function.name").value("get_project_info"))
+                .andExpect(jsonPath("$.tools[0].function.name").value("list_tables"))
                 .andExpect(jsonPath("$.tool_choice").value("auto"))
                 .andRespond(withSuccess("""
                         {"model":"deepseek-chat","usage":{
@@ -55,7 +53,11 @@ class OpenAiCompatibleLlmClientTest {
 
         var response = client.complete(new LlmRequest(
                 List.of(LlmMessage.system("系统提示"), LlmMessage.user("你好")),
-                List.of(new ProjectInfoTool().definition())));
+                List.of(toolDefinition("list_tables", Map.of(
+                        "type", "object",
+                        "properties", Map.of(),
+                        "required", List.of(),
+                        "additionalProperties", false)))));
 
         assertEquals("你好", response.assistantMessage().content());
         assertEquals("stop", response.finishReason());
@@ -77,18 +79,18 @@ class OpenAiCompatibleLlmClientTest {
                 .andExpect(jsonPath("$.messages[1].role").value("assistant"))
                 .andExpect(jsonPath("$.messages[1].tool_calls[0].id").value("call_1"))
                 .andExpect(jsonPath("$.messages[1].tool_calls[0].function.arguments")
-                        .value("{\"path\":\"src\"}"))
+                        .value("{\"table_name\":\"orders\"}"))
                 .andExpect(jsonPath("$.messages[2].role").value("tool"))
                 .andExpect(jsonPath("$.messages[2].tool_call_id").value("call_1"))
                 .andRespond(withSuccess("""
                         {"choices":[{"finish_reason":"tool_calls","message":{
                         "role":"assistant","content":null,"tool_calls":[{
                         "id":"call_2","type":"function","function":{
-                        "name":"list_files","arguments":"{\\\"path\\\":\\\"src/main\\\"}"}}]}}]}
+                        "name":"describe_table","arguments":"{\\\"table_name\\\":\\\"orders\\\"}"}}]}}]}
                         """, MediaType.APPLICATION_JSON));
 
         var previousCall = new LlmToolCall(
-                "call_1", "function", "list_files", "{\"path\":\"src\"}");
+                "call_1", "function", "describe_table", "{\"table_name\":\"orders\"}");
         var response = client.complete(new LlmRequest(
                 List.of(
                         LlmMessage.user("查看目录"),
@@ -101,25 +103,25 @@ class OpenAiCompatibleLlmClientTest {
         assertEquals("configured-model", response.model());
         assertFalse(response.usage().known());
         assertEquals("call_2", response.assistantMessage().toolCalls().get(0).id());
-        assertEquals("list_files", response.assistantMessage().toolCalls().get(0).name());
-        assertEquals("{\"path\":\"src/main\"}",
+        assertEquals("describe_table", response.assistantMessage().toolCalls().get(0).name());
+        assertEquals("{\"table_name\":\"orders\"}",
                 response.assistantMessage().toolCalls().get(0).arguments());
         server.verify();
     }
 
     @Test
-    void sendsParameterSchemaProvidedByRegistryTool(@TempDir Path workspace) {
+    void sendsParameterSchemaProvidedByRegistryTool() {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         OpenAiCompatibleLlmClient client = createClient(builder);
 
         server.expect(requestTo("https://example.test/v1/chat/completions"))
                 .andExpect(jsonPath("$.tools.length()").value(1))
-                .andExpect(jsonPath("$.tools[0].function.name").value("list_files"))
-                .andExpect(jsonPath("$.tools[0].function.parameters.properties.path.type")
+                .andExpect(jsonPath("$.tools[0].function.name").value("describe_table"))
+                .andExpect(jsonPath("$.tools[0].function.parameters.properties.table_name.type")
                         .value("string"))
                 .andExpect(jsonPath("$.tools[0].function.parameters.required[0]")
-                        .value("path"))
+                        .value("table_name"))
                 .andExpect(jsonPath("$.tools[0].function.parameters.additionalProperties")
                         .value(false))
                 .andRespond(withSuccess("""
@@ -127,8 +129,13 @@ class OpenAiCompatibleLlmClientTest {
                         """, MediaType.APPLICATION_JSON));
 
         client.complete(new LlmRequest(
-                List.of(LlmMessage.user("查看目录")),
-                List.of(new ListFilesTool(workspace.toString()).definition())));
+                List.of(LlmMessage.user("查看表结构")),
+                List.of(toolDefinition("describe_table", Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "table_name", Map.of("type", "string")),
+                        "required", List.of("table_name"),
+                        "additionalProperties", false)))));
         server.verify();
     }
 
@@ -179,7 +186,7 @@ class OpenAiCompatibleLlmClientTest {
                 .andRespond(withSuccess("""
                         {"choices":[{"message":{"role":"assistant","content":null,
                         "tool_calls":[{"type":"function","function":{
-                        "name":"get_project_info","arguments":"{}"}}]}}]}
+                        "name":"list_tables","arguments":"{}"}}]}}]}
                         """, MediaType.APPLICATION_JSON));
 
         var error = assertThrows(IllegalStateException.class,
@@ -198,7 +205,7 @@ class OpenAiCompatibleLlmClientTest {
                 .andRespond(withSuccess("""
                         {"choices":[{"message":{"role":"assistant","content":null,
                         "tool_calls":[{"id":"call_1","type":"function","function":{
-                        "name":"get_project_info"}}]}}]}
+                        "name":"list_tables"}}]}}]}
                         """, MediaType.APPLICATION_JSON));
 
         var response = client.complete(new LlmRequest(List.of(), List.of()));
@@ -254,5 +261,9 @@ class OpenAiCompatibleLlmClientTest {
                 "https://example.test/v1",
                 "configured-model",
                 builder);
+    }
+
+    private ToolDefinition toolDefinition(String name, Map<String, Object> parameters) {
+        return new ToolDefinition(name, "test tool", parameters);
     }
 }

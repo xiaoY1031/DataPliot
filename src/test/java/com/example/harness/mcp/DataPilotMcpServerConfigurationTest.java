@@ -1,5 +1,12 @@
 package com.example.harness.mcp;
 
+import com.example.harness.security.PrincipalResolver;
+import com.example.harness.security.SecurityContextFactory;
+import com.example.harness.security.SecurityTestSupport;
+import com.example.harness.tool.AgentTool;
+import com.example.harness.tool.ToolDefinition;
+import com.example.harness.tool.ToolExecutor;
+import com.example.harness.tool.ToolRegistry;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.server.McpStatelessSyncServer;
 import io.modelcontextprotocol.server.transport.HttpServletStatelessServerTransport;
@@ -12,21 +19,30 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class DataPilotMcpServerConfigurationTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class))
-            .withUserConfiguration(DataPilotMcpServerConfiguration.class);
+            .withUserConfiguration(DataPilotMcpServerConfiguration.class)
+            .withBean(ToolRegistry.class, DataPilotMcpServerConfigurationTest::coreRegistry)
+            .withBean(ToolExecutor.class, () -> mock(ToolExecutor.class))
+            .withBean(PrincipalResolver.class, () -> SecurityTestSupport::principal)
+            .withBean(SecurityContextFactory.class, () -> new SecurityContextFactory("default"));
 
     @Test
     void defaultConfigurationDoesNotCreateMcpInfrastructure() {
         contextRunner.run(context -> {
             assertThat(context).doesNotHaveBean(DataPilotMcpProperties.class);
             assertThat(context).doesNotHaveBean(McpJsonMapper.class);
+            assertThat(context).doesNotHaveBean(DataPilotMcpToolAdapter.class);
             assertThat(context).doesNotHaveBean(HttpServletStatelessServerTransport.class);
             assertThat(context).doesNotHaveBean(McpStatelessSyncServer.class);
             assertThat(context).doesNotHaveBean(ServletRegistrationBean.class);
@@ -43,6 +59,7 @@ class DataPilotMcpServerConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasSingleBean(DataPilotMcpProperties.class);
                     assertThat(context).hasSingleBean(McpJsonMapper.class);
+                    assertThat(context).hasSingleBean(DataPilotMcpToolAdapter.class);
                     assertThat(context).hasSingleBean(HttpServletStatelessServerTransport.class);
                     assertThat(context).hasSingleBean(McpStatelessSyncServer.class);
                     assertThat(context).hasSingleBean(ServletRegistrationBean.class);
@@ -55,6 +72,17 @@ class DataPilotMcpServerConfigurationTest {
                     assertThat(registration.getServletName()).isEqualTo("dataPilotMcpServlet");
                     assertThat(registration.getUrlMappings()).containsExactly("/custom-mcp");
                     assertThat(registration.isAsyncSupported()).isTrue();
+
+                    McpStatelessSyncServer server = context.getBean(McpStatelessSyncServer.class);
+                    assertThat(server.listTools())
+                            .extracting(tool -> tool.name())
+                            .containsExactly(
+                                    "describe_table",
+                                    "execute_readonly_sql",
+                                    "list_tables",
+                                    "load_skill",
+                                    "sample_table_data",
+                                    "search_schema");
                 });
     }
 
@@ -184,5 +212,28 @@ class DataPilotMcpServerConfigurationTest {
         catch (Exception exception) {
             throw new AssertionError("MCP transport request failed", exception);
         }
+    }
+
+    private static ToolRegistry coreRegistry() {
+        return new ToolRegistry(List.of(
+                tool("list_tables", Map.of()),
+                tool("describe_table", Map.of("table_name", Map.of("type", "string"))),
+                tool("search_schema", Map.of("keywords", Map.of("type", "array"))),
+                tool("sample_table_data", Map.of("table_name", Map.of("type", "string"))),
+                tool("execute_readonly_sql", Map.of("sql", Map.of("type", "string"))),
+                tool("load_skill", Map.of("name", Map.of("type", "string")))));
+    }
+
+    private static AgentTool tool(String name, Map<String, Object> properties) {
+        AgentTool tool = mock(AgentTool.class);
+        when(tool.definition()).thenReturn(new ToolDefinition(
+                name,
+                "description-" + name,
+                Map.of(
+                        "type", "object",
+                        "properties", properties,
+                        "required", List.copyOf(properties.keySet()),
+                        "additionalProperties", false)));
+        return tool;
     }
 }

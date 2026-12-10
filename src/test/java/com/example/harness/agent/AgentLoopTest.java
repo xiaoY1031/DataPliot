@@ -13,7 +13,8 @@ import com.example.harness.security.SecurityContext;
 import com.example.harness.security.SecurityContextFactory;
 import com.example.harness.task.TaskState;
 import com.example.harness.task.TaskStore;
-import com.example.harness.tool.ProjectInfoTool;
+import com.example.harness.tool.AgentTool;
+import com.example.harness.tool.ToolDefinition;
 import com.example.harness.tool.ToolExecutor;
 import com.example.harness.tool.ToolRegistry;
 import com.example.harness.tool.ToolResult;
@@ -26,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -97,8 +99,8 @@ class AgentLoopTest {
             LlmRequest request = invocation.getArgument(0);
             if (requestCount.getAndIncrement() == 0) {
                 return new LlmResponse(LlmMessage.assistant(null, List.of(
-                        new LlmToolCall("call_1", "function", "get_project_info", "{}"),
-                        new LlmToolCall("call_2", "function", "list_files", "{\"path\":\".\"}"))),
+                        new LlmToolCall("call_1", "function", "list_tables", "{}"),
+                        new LlmToolCall("call_2", "function", "describe_table", "{\"table_name\":\"orders\"}"))),
                         "tool_calls");
             }
             assertEquals(6, request.messages().size());
@@ -106,9 +108,9 @@ class AgentLoopTest {
             assertEquals("call_2", request.messages().get(5).toolCallId());
             return response("完成");
         });
-        when(fixture.executor.execute(any(SecurityContext.class), eq("call_1"), eq("get_project_info"), eq("{}")))
+        when(fixture.executor.execute(any(SecurityContext.class), eq("call_1"), eq("list_tables"), eq("{}")))
                 .thenReturn(ToolResult.success("项目信息"));
-        when(fixture.executor.execute(any(SecurityContext.class), eq("call_2"), eq("list_files"), eq("{\"path\":\".\"}")))
+        when(fixture.executor.execute(any(SecurityContext.class), eq("call_2"), eq("describe_table"), eq("{\"table_name\":\"orders\"}")))
                 .thenReturn(ToolResult.success("目录信息"));
 
         assertEquals("完成", fixture.loop.run(fixture.principal, fixture.task, "查看项目和目录"));
@@ -220,14 +222,14 @@ class AgentLoopTest {
                     containsString("最多还剩 5 次模型调用"));
             return response("基于已有结果完成");
         });
-        when(fixture.executor.execute(any(SecurityContext.class), eq("call_1"), eq("get_project_info"), eq("{}")))
+        when(fixture.executor.execute(any(SecurityContext.class), eq("call_1"), eq("list_tables"), eq("{}")))
                 .thenReturn(ToolResult.success("项目信息"));
 
         assertEquals("基于已有结果完成", fixture.loop.run(fixture.principal, fixture.task, "循环任务"));
         assertEquals(11, fixture.task.modelRequestCount());
         verify(fixture.client, times(11)).complete(any());
         verify(fixture.executor, times(10))
-                .execute(any(SecurityContext.class), eq("call_1"), eq("get_project_info"), eq("{}"));
+                .execute(any(SecurityContext.class), eq("call_1"), eq("list_tables"), eq("{}"));
     }
 
     @Test
@@ -245,21 +247,21 @@ class AgentLoopTest {
                     containsString("不得调用任何工具"));
             return response("最终收尾答案");
         });
-        when(fixture.executor.execute(any(SecurityContext.class), eq("call_1"), eq("get_project_info"), eq("{}")))
+        when(fixture.executor.execute(any(SecurityContext.class), eq("call_1"), eq("list_tables"), eq("{}")))
                 .thenReturn(ToolResult.success("项目信息"));
 
         assertEquals("最终收尾答案", fixture.loop.run(fixture.principal, fixture.task, "循环任务"));
         assertEquals(15, fixture.task.modelRequestCount());
         verify(fixture.client, times(15)).complete(any());
         verify(fixture.executor, times(14))
-                .execute(any(SecurityContext.class), eq("call_1"), eq("get_project_info"), eq("{}"));
+                .execute(any(SecurityContext.class), eq("call_1"), eq("list_tables"), eq("{}"));
     }
 
     @Test
     void stopsContinuousInvalidToolCallsAtForcedFinalization() {
         Fixture fixture = fixture("循环任务");
         when(fixture.client.complete(any())).thenReturn(toolCallResponse());
-        when(fixture.executor.execute(any(SecurityContext.class), eq("call_1"), eq("get_project_info"), eq("{}")))
+        when(fixture.executor.execute(any(SecurityContext.class), eq("call_1"), eq("list_tables"), eq("{}")))
                 .thenReturn(ToolResult.failure("INVALID_ARGUMENTS", "参数无效"));
 
         var error = assertThrows(IllegalStateException.class,
@@ -270,7 +272,7 @@ class AgentLoopTest {
         assertEquals(14, fixture.task.toolFailureCount());
         verify(fixture.client, times(15)).complete(any());
         verify(fixture.executor, times(14))
-                .execute(any(SecurityContext.class), eq("call_1"), eq("get_project_info"), eq("{}"));
+                .execute(any(SecurityContext.class), eq("call_1"), eq("list_tables"), eq("{}"));
     }
 
     private Fixture fixture() {
@@ -289,7 +291,7 @@ class AgentLoopTest {
         AgentLoop loop = new AgentLoop(
                 client,
                 executor,
-                new ToolRegistry(List.of(new ProjectInfoTool())),
+                new ToolRegistry(List.of(fixtureTool())),
                 contextManager,
                 new SecurityContextFactory("default"));
         return new Fixture(loop, client, executor, principal, store.create(principal, goal));
@@ -305,6 +307,13 @@ class AgentLoopTest {
         }
     }
 
+    private AgentTool fixtureTool() {
+        AgentTool tool = mock(AgentTool.class);
+        when(tool.definition()).thenReturn(new ToolDefinition(
+                "list_tables", "测试工具", Map.of("type", "object")));
+        return tool;
+    }
+
     private LlmResponse response(String content) {
         return new LlmResponse(LlmMessage.assistant(content, List.of()), "stop");
     }
@@ -312,7 +321,7 @@ class AgentLoopTest {
     private LlmResponse toolCallResponse() {
         return new LlmResponse(
                 LlmMessage.assistant(null, List.of(
-                        new LlmToolCall("call_1", "function", "get_project_info", "{}"))),
+                        new LlmToolCall("call_1", "function", "list_tables", "{}"))),
                 "tool_calls");
     }
 

@@ -1,6 +1,10 @@
 package com.example.harness.mcp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.harness.security.PrincipalResolver;
+import com.example.harness.security.SecurityContextFactory;
+import com.example.harness.tool.ToolExecutor;
+import com.example.harness.tool.ToolRegistry;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServer;
@@ -53,11 +57,29 @@ public class DataPilotMcpServerConfiguration {
     McpStatelessSyncServer dataPilotMcpServer(
             DataPilotMcpProperties properties,
             HttpServletStatelessServerTransport dataPilotMcpTransport,
-            McpJsonMapper dataPilotMcpJsonMapper) {
+            McpJsonMapper dataPilotMcpJsonMapper,
+            DataPilotMcpToolAdapter dataPilotMcpToolAdapter) {
         return McpServer.sync(dataPilotMcpTransport)
                 .serverInfo(properties.getServerName(), SERVER_VERSION)
                 .jsonMapper(dataPilotMcpJsonMapper)
+                .validateToolInputs(true)
+                .tools(dataPilotMcpToolAdapter.toolSpecifications())
                 .build();
+    }
+
+    @Bean
+    DataPilotMcpToolAdapter dataPilotMcpToolAdapter(
+            ToolRegistry toolRegistry,
+            ToolExecutor toolExecutor,
+            PrincipalResolver principalResolver,
+            SecurityContextFactory securityContextFactory,
+            McpJsonMapper dataPilotMcpJsonMapper) {
+        return new DataPilotMcpToolAdapter(
+                toolRegistry,
+                toolExecutor,
+                principalResolver,
+                securityContextFactory,
+                dataPilotMcpJsonMapper);
     }
 
     @Bean

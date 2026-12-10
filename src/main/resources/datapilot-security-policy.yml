@@ -5,8 +5,6 @@ principals:
 
 tools:
   - load_skill
-  - get_project_info
-  - list_files
   - list_tables
   - describe_table
   - sample_table_data
@@ -23,14 +21,6 @@ datasources:
 authorizations:
   - principal: development-local
     tool: load_skill
-    datasource: default
-    operations: [TOOL_EXECUTE]
-  - principal: development-local
-    tool: get_project_info
-    datasource: default
-    operations: [TOOL_EXECUTE]
-  - principal: development-local
-    tool: list_files
     datasource: default
     operations: [TOOL_EXECUTE]
   - principal: development-local
