@@ -397,7 +397,7 @@ class DefaultSecurityGatewayTest {
     }
 
     @Test
-    void auditFailurePreventsExecutionAndResultRelease() {
+    void auditFailurePreventsExecutionAndPostExecutionResultRelease() {
         AtomicInteger auditCalls = new AtomicInteger();
         AtomicInteger executions = new AtomicInteger();
         DefaultSecurityGateway preExecutionFailure = gateway(
@@ -420,11 +420,15 @@ class DefaultSecurityGatewayTest {
         assertEquals(1, auditCalls.get());
 
         AtomicInteger postAuditCalls = new AtomicInteger();
+        AtomicInteger postExecutions = new AtomicInteger();
         DefaultSecurityGateway postExecutionFailure = gateway(
                 allowAuthorizer(),
                 allowPolicy(),
                 true,
-                plan -> GatewayResult.failure("QUERY_TIMEOUT", "查询超时"),
+                plan -> {
+                    postExecutions.incrementAndGet();
+                    return GatewayResult.success(new TabularResult("{\"sensitive\":true}"));
+                },
                 event -> {
                     if (postAuditCalls.incrementAndGet() == 2) {
                         throw new IllegalStateException("audit unavailable");
@@ -433,8 +437,34 @@ class DefaultSecurityGatewayTest {
 
         GatewayResult<TabularResult> afterQuery = postExecutionFailure.executeSql(context, request);
 
-        assertEquals("QUERY_TIMEOUT", afterQuery.errorCode());
+        assertEquals("SECURITY_AUDIT_COMPLETION_UNAVAILABLE", afterQuery.errorCode());
+        assertFalse(afterQuery.success());
+        assertEquals(null, afterQuery.value());
+        assertEquals(1, postExecutions.get());
         assertEquals(2, postAuditCalls.get());
+
+        AtomicInteger failedAuditCalls = new AtomicInteger();
+        AtomicInteger failedExecutions = new AtomicInteger();
+        DefaultSecurityGateway failedExecutionAndAudit = gateway(
+                allowAuthorizer(),
+                allowPolicy(),
+                true,
+                plan -> {
+                    failedExecutions.incrementAndGet();
+                    return GatewayResult.failure("QUERY_TIMEOUT", "查询超时");
+                },
+                event -> {
+                    if (failedAuditCalls.incrementAndGet() == 2) {
+                        throw new IllegalStateException("audit unavailable");
+                    }
+                });
+
+        GatewayResult<TabularResult> failedResult =
+                failedExecutionAndAudit.executeSql(context, request);
+
+        assertEquals("SECURITY_AUDIT_COMPLETION_UNAVAILABLE", failedResult.errorCode());
+        assertEquals(1, failedExecutions.get());
+        assertEquals(2, failedAuditCalls.get());
     }
 
     @Test
@@ -671,7 +701,7 @@ class DefaultSecurityGatewayTest {
                 SecurityTestSupport.context("run_python_analysis"),
                 AnalysisQueryRequest.forPython("SELECT 1"));
 
-        assertEquals("QUERY_TIMEOUT", suppressed.errorCode());
+        assertEquals("SECURITY_AUDIT_COMPLETION_UNAVAILABLE", suppressed.errorCode());
         assertEquals(2, auditCalls.get());
     }
 
@@ -856,7 +886,7 @@ class DefaultSecurityGatewayTest {
         GatewayResult<MetadataResult> after = afterGateway.readMetadata(
                 SecurityTestSupport.context("list_tables"), MetadataRequest.listTables());
 
-        assertEquals("DATABASE_METADATA_ERROR", after.errorCode());
+        assertEquals("SECURITY_AUDIT_COMPLETION_UNAVAILABLE", after.errorCode());
         assertEquals(2, auditCalls.get());
     }
 

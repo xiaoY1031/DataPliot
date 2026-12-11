@@ -452,19 +452,24 @@ class SecurityFoundationTest {
         assertTrue(allowed.success());
         assertFalse(denied.success());
         assertEquals("SECURITY_PRINCIPAL_UNKNOWN", denied.errorCode());
-        assertEquals(2, events.size());
+        assertEquals(3, events.size());
         assertTrue(events.get(0).authorized());
         assertEquals("audit-v1", events.get(0).policyVersion());
         assertTrue(events.get(0).snapshotId().matches("sha256:[0-9a-f]{64}"));
         assertEquals("task-1", events.get(0).taskId());
         assertEquals(SecurityAuditStage.TOOL_ENTRY, events.get(0).stage());
         assertEquals(OperationKind.TOOL_EXECUTE, events.get(0).operationKind());
-        assertFalse(events.get(1).authorized());
+        assertTrue(events.get(1).authorized());
         assertEquals(events.get(0).snapshotId(), events.get(1).snapshotId());
         assertEquals("task-1", events.get(1).taskId());
-        assertEquals(SecurityAuditStage.TOOL_ENTRY, events.get(1).stage());
+        assertEquals(SecurityAuditStage.TOOL_COMPLETION, events.get(1).stage());
         assertEquals(OperationKind.TOOL_EXECUTE, events.get(1).operationKind());
-        assertEquals("SECURITY_PRINCIPAL_UNKNOWN", events.get(1).errorCode());
+        assertFalse(events.get(2).authorized());
+        assertEquals(events.get(0).snapshotId(), events.get(2).snapshotId());
+        assertEquals("task-1", events.get(2).taskId());
+        assertEquals(SecurityAuditStage.TOOL_ENTRY, events.get(2).stage());
+        assertEquals(OperationKind.TOOL_EXECUTE, events.get(2).operationKind());
+        assertEquals("SECURITY_PRINCIPAL_UNKNOWN", events.get(2).errorCode());
     }
 
     @Test

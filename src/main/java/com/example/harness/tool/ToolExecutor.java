@@ -159,7 +159,17 @@ public class ToolExecutor {
                     SecurityErrorCode.AUDIT_UNAVAILABLE.code(),
                     SecurityErrorCode.AUDIT_UNAVAILABLE.publicMessage());
         }
-        return executeRaw(context, toolCallId, toolName, rawArguments);
+        ToolResult businessResult = executeRaw(context, toolCallId, toolName, rawArguments);
+        if (recordAudit(completionAuditEvent(
+                context, toolName, operation, snapshot, businessResult))) {
+            return businessResult;
+        }
+        log.error(
+                "工具完成审计不可用 tool={} taskId={} toolCallId={} requestId={} "
+                        + "businessSuccess={} businessErrorCode={} automaticRetryProhibited=true",
+                toolName, context.taskId(), context.toolCallId(), context.requestId(),
+                businessResult.success(), businessResult.errorCode());
+        return auditCompletionUnavailable();
     }
 
     private ToolResult executeRaw(
@@ -252,6 +262,37 @@ public class ToolExecutor {
                 Instant.now(),
                 error == null ? null : error.code(),
                 authorized ? SecurityAuditOutcome.ALLOWED : SecurityAuditOutcome.DENIED);
+    }
+
+    private SecurityAuditEvent completionAuditEvent(
+            SecurityContext context,
+            String toolName,
+            OperationKind operation,
+            PolicySnapshot snapshot,
+            ToolResult result) {
+        return new SecurityAuditEvent(
+                context.principal().id(),
+                toolName,
+                context.dataSourceId(),
+                context.taskId(),
+                context.toolCallId(),
+                context.requestId(),
+                SecurityAuditStage.TOOL_COMPLETION,
+                operation,
+                snapshot.version().value(),
+                snapshot.snapshotId().value(),
+                true,
+                Instant.now(),
+                result.success() ? null : result.errorCode(),
+                result.success()
+                        ? SecurityAuditOutcome.ALLOWED
+                        : SecurityAuditOutcome.EXECUTION_FAILED);
+    }
+
+    private ToolResult auditCompletionUnavailable() {
+        return ToolResult.failure(
+                SecurityErrorCode.AUDIT_COMPLETION_UNAVAILABLE.code(),
+                SecurityErrorCode.AUDIT_COMPLETION_UNAVAILABLE.publicMessage());
     }
 
     private ToolResult executeLogged(

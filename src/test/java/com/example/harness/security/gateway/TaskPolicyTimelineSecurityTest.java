@@ -77,19 +77,21 @@ class TaskPolicyTimelineSecurityTest {
                         SecurityAuditStage.TOOL_ENTRY,
                         SecurityAuditStage.GATEWAY_DATABASE,
                         SecurityAuditStage.GATEWAY_DATABASE_EXECUTION,
+                        SecurityAuditStage.TOOL_COMPLETION,
                         SecurityAuditStage.TOOL_ENTRY,
                         SecurityAuditStage.GATEWAY_DATABASE,
-                        SecurityAuditStage.GATEWAY_DATABASE_EXECUTION),
+                        SecurityAuditStage.GATEWAY_DATABASE_EXECUTION,
+                        SecurityAuditStage.TOOL_COMPLETION),
                 events.stream().map(SecurityAuditEvent::stage).toList());
         assertTrue(events.stream().allMatch(event -> "task-shared".equals(event.taskId())));
         assertEquals(List.of(
-                        "request-v1", "request-v1", "request-v1",
-                        "request-v2", "request-v2", "request-v2"),
+                        "request-v1", "request-v1", "request-v1", "request-v1",
+                        "request-v2", "request-v2", "request-v2", "request-v2"),
                 events.stream().map(SecurityAuditEvent::requestId).toList());
-        assertEquals(List.of("v1", "v1", "v1", "v2", "v2", "v2"),
+        assertEquals(List.of("v1", "v1", "v1", "v1", "v2", "v2", "v2", "v2"),
                 events.stream().map(SecurityAuditEvent::policyVersion).toList());
         assertEquals(plans.get(0).snapshotId().value(), events.get(1).snapshotId());
-        assertEquals(plans.get(1).snapshotId().value(), events.get(4).snapshotId());
+        assertEquals(plans.get(1).snapshotId().value(), events.get(5).snapshotId());
     }
 
     @Test

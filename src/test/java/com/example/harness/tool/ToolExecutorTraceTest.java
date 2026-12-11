@@ -207,9 +207,10 @@ class ToolExecutorTraceTest {
 
         assertTrue(result.success());
         assertFalse(denied.success());
-        assertEquals(2, events.size());
+        assertEquals(3, events.size());
         assertEquals("call-correlation", events.get(0).toolCallId());
-        assertEquals("call-no-context", events.get(1).toolCallId());
+        assertEquals("call-correlation", events.get(1).toolCallId());
+        assertEquals("call-no-context", events.get(2).toolCallId());
     }
 
     private ToolDefinition emptyDefinition(String name) {

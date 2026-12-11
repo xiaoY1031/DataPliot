@@ -524,14 +524,25 @@ public final class DefaultSecurityGateway implements SecurityGateway {
             result = GatewayResult.failure(
                     "DATABASE_EXECUTION_ERROR", "数据库执行器未返回结果");
         }
-        record(auditEvent(
+        if (!record(auditEvent(
                 context, expectedTool, snapshot, operation,
                 true,
                 result.success() ? null : result.errorCode(),
                 result.success()
                         ? SecurityAuditOutcome.ALLOWED
                         : SecurityAuditOutcome.EXECUTION_FAILED,
-                SecurityAuditStage.GATEWAY_DATABASE_EXECUTION));
+                SecurityAuditStage.GATEWAY_DATABASE_EXECUTION))) {
+            log.error(
+                    "数据库完成审计不可用 tool={} taskId={} toolCallId={} requestId={} "
+                            + "businessSuccess={} businessErrorCode={} automaticRetryProhibited=true",
+                    expectedTool,
+                    context == null ? null : context.taskId(),
+                    context == null ? null : context.toolCallId(),
+                    context == null ? null : context.requestId(),
+                    result.success(),
+                    result.errorCode());
+            return auditCompletionUnavailable();
+        }
         return result;
     }
 
@@ -565,9 +576,10 @@ public final class DefaultSecurityGateway implements SecurityGateway {
             return true;
         } catch (RuntimeException e) {
             log.error(
-                    "安全审计写入失败 outcome={} errorCode={} tool={} requestId={} exceptionType={}",
-                    event.outcome(), event.errorCode(), event.toolName(), event.requestId(),
-                    e.getClass().getSimpleName());
+                    "安全审计写入失败 outcome={} errorCode={} tool={} taskId={} toolCallId={} "
+                            + "requestId={} exceptionType={}",
+                    event.outcome(), event.errorCode(), event.toolName(), event.taskId(),
+                    event.toolCallId(), event.requestId(), e.getClass().getSimpleName());
             return false;
         }
     }
@@ -576,6 +588,12 @@ public final class DefaultSecurityGateway implements SecurityGateway {
         return GatewayResult.failure(
                 SecurityErrorCode.AUDIT_UNAVAILABLE.code(),
                 SecurityErrorCode.AUDIT_UNAVAILABLE.publicMessage());
+    }
+
+    private <T> GatewayResult<T> auditCompletionUnavailable() {
+        return GatewayResult.failure(
+                SecurityErrorCode.AUDIT_COMPLETION_UNAVAILABLE.code(),
+                SecurityErrorCode.AUDIT_COMPLETION_UNAVAILABLE.publicMessage());
     }
 
     private <T, U> GatewayResult<T> copyFailure(GatewayResult<U> result) {

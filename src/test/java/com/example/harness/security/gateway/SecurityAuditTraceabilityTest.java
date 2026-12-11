@@ -71,12 +71,17 @@ class SecurityAuditTraceabilityTest {
         assertTrue(result.success(), result::toModelContent);
         assertEquals(1, executions.get());
         List<SecurityAuditEvent> records = audit.eventsForTask(context.taskId());
-        assertEquals(3, records.size());
+        assertEquals(4, records.size());
         assertEquals(
-                List.of("TOOL_ENTRY", "GATEWAY_DATABASE", "GATEWAY_DATABASE_EXECUTION"),
+                List.of(
+                        "TOOL_ENTRY",
+                        "GATEWAY_DATABASE",
+                        "GATEWAY_DATABASE_EXECUTION",
+                        "TOOL_COMPLETION"),
                 records.stream().map(event -> event.stage().name()).toList());
         assertEquals(
                 List.of(
+                        SecurityAuditOutcome.ALLOWED,
                         SecurityAuditOutcome.ALLOWED,
                         SecurityAuditOutcome.ALLOWED,
                         SecurityAuditOutcome.ALLOWED),
@@ -85,6 +90,7 @@ class SecurityAuditTraceabilityTest {
         assertEquals(OperationKind.TOOL_EXECUTE, records.get(0).operationKind());
         assertEquals(OperationKind.SQL_QUERY, records.get(1).operationKind());
         assertEquals(OperationKind.SQL_QUERY, records.get(2).operationKind());
+        assertEquals(OperationKind.TOOL_EXECUTE, records.get(3).operationKind());
         assertEquals(records.get(1).policyVersion(), records.get(2).policyVersion());
         assertEquals(records.get(1).snapshotId(), records.get(2).snapshotId());
     }
@@ -165,17 +171,23 @@ class SecurityAuditTraceabilityTest {
         assertFalse(result.toModelContent().contains("super-secret"));
         assertEquals(1, executions.get());
         List<SecurityAuditEvent> records = audit.eventsForTask(context.taskId());
-        assertEquals(3, records.size());
+        assertEquals(4, records.size());
         assertEquals(
-                List.of("TOOL_ENTRY", "GATEWAY_DATABASE", "GATEWAY_DATABASE_EXECUTION"),
+                List.of(
+                        "TOOL_ENTRY",
+                        "GATEWAY_DATABASE",
+                        "GATEWAY_DATABASE_EXECUTION",
+                        "TOOL_COMPLETION"),
                 records.stream().map(event -> event.stage().name()).toList());
         assertEquals(
                 List.of(
                         SecurityAuditOutcome.ALLOWED,
                         SecurityAuditOutcome.ALLOWED,
+                        SecurityAuditOutcome.EXECUTION_FAILED,
                         SecurityAuditOutcome.EXECUTION_FAILED),
                 records.stream().map(SecurityAuditEvent::outcome).toList());
         assertEquals("SQL_EXECUTION_ERROR", records.get(2).errorCode());
+        assertEquals("SQL_EXECUTION_ERROR", records.get(3).errorCode());
         assertCommonCorrelation(records, context);
         String serializedRecords = records.toString();
         assertFalse(serializedRecords.contains("secret-host"));
@@ -221,8 +233,8 @@ class SecurityAuditTraceabilityTest {
             assertTrue(second.get(2, TimeUnit.SECONDS).success());
             List<SecurityAuditEvent> firstRecords = audit.eventsForTask(firstContext.taskId());
             List<SecurityAuditEvent> secondRecords = audit.eventsForTask(secondContext.taskId());
-            assertEquals(3, firstRecords.size());
-            assertEquals(3, secondRecords.size());
+            assertEquals(4, firstRecords.size());
+            assertEquals(4, secondRecords.size());
             assertCommonCorrelation(firstRecords, firstContext);
             assertCommonCorrelation(secondRecords, secondContext);
             assertNotEquals(firstRecords.get(0).principalId(), secondRecords.get(0).principalId());
@@ -235,7 +247,7 @@ class SecurityAuditTraceabilityTest {
     }
 
     @Test
-    void postExecutionAuditFailureDoesNotReplaceAnAlreadyExecutedReadResult() {
+    void postExecutionAuditFailureSuppressesAlreadyExecutedReadResultWithoutRetry() {
         AtomicInteger auditCalls = new AtomicInteger();
         SecurityAuditLogger auditLogger = event -> {
             if (auditCalls.incrementAndGet() == 3) {
@@ -263,9 +275,12 @@ class SecurityAuditTraceabilityTest {
                 TOOL_NAME,
                 "{\"sql\":\"SELECT 1\"}");
 
-        assertTrue(result.success(), result::toModelContent);
+        assertFalse(result.success());
+        assertEquals(
+                SecurityErrorCode.AUDIT_COMPLETION_UNAVAILABLE.code(),
+                result.errorCode());
         assertEquals(1, executions.get());
-        assertEquals(3, auditCalls.get());
+        assertEquals(4, auditCalls.get());
     }
 
     private Fixture fixture(

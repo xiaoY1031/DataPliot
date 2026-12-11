@@ -285,8 +285,10 @@ class ToolExecutorStandaloneAcceptanceTest {
 
         assertEquals("SECURITY_AUDIT_UNAVAILABLE", result.errorCode());
         assertEquals(0, databaseBackends.invocationCount());
-        assertEquals(1, auditLogger.events().size(),
-                "只有 ToolExecutor 入口审计成功，Gateway 审计失败后不得执行数据库");
+        assertEquals(2, auditLogger.events().size(),
+                "Gateway 执行前审计失败后不得执行数据库，但 Tool 层仍须记录最终失败完成事件");
+        assertEquals("TOOL_ENTRY", auditLogger.events().get(0).stage().name());
+        assertEquals("TOOL_COMPLETION", auditLogger.events().get(1).stage().name());
     }
 
     @Test
